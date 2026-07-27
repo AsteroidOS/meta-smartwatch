@@ -25,8 +25,7 @@ SRC_URI = "git://android.googlesource.com/kernel/msm;branch=android-msm-nemo-3.1
     file://0009-ARM-8933-1-replace-Sun-Solaris-style-flag-on-section.patch \
     file://0010-vfs-allow-umount-to-handle-mountpoints-without-reval.patch \
     file://0012-nemo-dts-fix-cont-splash-memblock-reserve.patch \
-    file://defconfig \
-    file://img_info "
+    file://defconfig "
 SRCREV = "3dfd484b0b21fbf4c10fc775cd88e0cfebd4e93a"
 LINUX_VERSION ?= "3.10.40"
 LINUX_VERSION_EXTENSION = ""
@@ -47,4 +46,8 @@ do_install:append() {
     rm -rf ${D}/usr/src/usr/
 }
 
-inherit mkboot old-kernel-gcc-hdrs
+MKBOOTIMG_CMDLINE = "androidboot.hardware=nemo user_debug=31 maxcpus=4 msm_rtb.filter=0x3F pm_levels.sleep_disabled=1 selinux=0 SYSTEMD_CGROUP_ENABLE_LEGACY_FORCE=1"
+MKBOOTIMG_BOARD = "nemo"
+MKBOOTIMG_ARGS = "--base 0x00000000 --kernel_offset 0x00008000 --ramdisk_offset 0x08500000 --tags_offset 0x01900000 --pagesize 2048"
+
+inherit mkbootimg old-kernel-gcc-hdrs
