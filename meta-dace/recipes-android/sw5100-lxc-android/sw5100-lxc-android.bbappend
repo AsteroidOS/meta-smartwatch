@@ -21,6 +21,8 @@ SRC_URI:append:dace = " \
     file://dace-slate-mcu.sh \
     file://dace-slate-mcu.service \
     file://dace-bt-power.pl \
+    file://dace-wlan.sh \
+    file://dace-wlan.service \
 "
 
 # lxc-android.service (meta-sw5100) orders itself after aurora-vendor-mount,
@@ -34,7 +36,9 @@ RDEPENDS:${PN}:append:dace = " dace-vendor-mount"
 # through ctl.start once hwservicemanager answers. The slate MCU (remoteproc2)
 # provides the glink link the BT HAL and the crown talk to, and dace-lxc-prepare
 # stages the QCA firmware and the powerstateservice .rc before init runs.
-SYSTEMD_SERVICE:${PN}:append:dace = " dace-lxc-hal-start.service dace-slate-mcu.service"
+# WLAN bring-up (qcacld/icnss2) is gated on the slate MCU and the modem, and
+# starts the container-side daemons; dace-wlan.service does that late in boot.
+SYSTEMD_SERVICE:${PN}:append:dace = " dace-lxc-hal-start.service dace-slate-mcu.service dace-wlan.service"
 
 do_install:append:dace() {
     install -m 0755 ${UNPACKDIR}/dace-lxc-prepare.sh ${D}${libexecdir}/dace-lxc-prepare.sh
@@ -46,6 +50,9 @@ do_install:append:dace() {
         ${D}${systemd_unitdir}/system/dace-slate-mcu.service
     # The BT chip rails are not voted by the AP HAL when soc=slate.
     install -m 0755 ${UNPACKDIR}/dace-bt-power.pl ${D}${libexecdir}/dace-bt-power.pl
+    install -m 0755 ${UNPACKDIR}/dace-wlan.sh ${D}${libexecdir}/dace-wlan.sh
+    install -m 0644 ${UNPACKDIR}/dace-wlan.service \
+        ${D}${systemd_unitdir}/system/dace-wlan.service
 
     install -d ${D}${systemd_unitdir}/system/lxc-android.service.d
     for f in 50-dace-vendor-mount.conf 50-dace-prepare.conf; do
@@ -68,6 +75,8 @@ FILES:${PN}:append:dace = " \
     ${libexecdir}/dace-lxc-hal-start.sh \
     ${libexecdir}/dace-slate-mcu.sh \
     ${libexecdir}/dace-bt-power.pl \
+    ${libexecdir}/dace-wlan.sh \
     ${systemd_unitdir}/system/dace-lxc-hal-start.service \
     ${systemd_unitdir}/system/dace-slate-mcu.service \
+    ${systemd_unitdir}/system/dace-wlan.service \
 "
