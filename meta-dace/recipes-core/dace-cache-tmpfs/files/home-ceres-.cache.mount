@@ -1,0 +1,22 @@
+[Unit]
+Description=ceres Qt/lipstick cache in RAM (shaders)
+DefaultDependencies=no
+# Qt needs to create the shader cache under ~ceres and cannot when the rootfs is
+# short of space: it then fails with "QML ShaderEffect: Cannot find member data"
+# / "Cannot read property 'homeActive' of null" and the compositor starts but
+# PAINTS BLACK (the CRTC is enabled, wayland-0 exists and the render loop ticks).
+# Keeping this directory on tmpfs makes the UI independent of the free space the
+# rootfs has left; the journal is capped in the same recipe for the same reason.
+# Cost: 48 MB of RAM.
+Before=systemd-user-sessions.service
+After=local-fs.target
+RequiresMountsFor=/home/ceres
+
+[Mount]
+What=tmpfs
+Where=/home/ceres/.cache
+Type=tmpfs
+Options=mode=0777,size=48M,nosuid,nodev
+
+[Install]
+WantedBy=local-fs.target
