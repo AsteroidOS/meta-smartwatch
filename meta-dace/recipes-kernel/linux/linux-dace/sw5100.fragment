@@ -1,0 +1,92 @@
+# dace's device fragment, merged after sw5100-common.fragment. Everything both
+# SW5100 watches need lives in the common fragment (VT/console, fbdev splash,
+# autosleep, VHCI, namespaces, AppArmor, the USB serial console); only the dace
+# deltas belong here.
+
+CONFIG_GOOGLE_VOTABLE=m
+CONFIG_GOOGLE_LOGBUFFER=m
+CONFIG_REGMAP_QTI_DEBUGFS_ALLOW_WRITE=y
+
+# cdsp-loader (drivers/soc/qcom/qdsp6v2/cdsp-loader.c) registers
+# /sys/kernel/boot_cdsp/boot. Android's init.qti.write.sh polls that path with
+# a ~90s timeout; without the driver the oneshot service eats 92s in the
+# background. With it, the write goes through PAS to the CDSP (or fails fast on
+# missing firmware).
+CONFIG_MSM_CDSP_LOADER=m
+
+# g_serial (=y) registers its gadget and claims the UDC at boot: the configfs
+# adb gadget then finds the UDC busy ("couldn't find an available UDC") and
+# never enumerates. Keep it out; ttyGS0 comes back through the configfs acm
+# function or an adb shell.
+# CONFIG_USB_G_SERIAL is not set
+
+# ─── SLATE (Mobvoi coprocessor) ────────────────────────────────────────────
+# The common fragment leaves the slate family off (aurora has no MCU). dace's
+# variant overlay (Monaco IDP V1.0) creates their DT nodes (slate-spi,
+# slate-daemon, slatecom-rpmsg, slate-events-bridge, slate-rsb,
+# slate-mobvoirpc, slatetouch-rpmsg), the vendor touch driver depends on
+# slate_mobvoi_rpc and slate_events_bridge, and MSM_SEB is what receives the
+# slate button/wheel events. =m so they can be loaded and observed by hand.
+CONFIG_MSM_SEB=m
+CONFIG_MSM_SEB_RPMSG=m
+CONFIG_MSM_SLATECOM=m
+CONFIG_MSM_SLATECOM_EVENT=m
+CONFIG_MSM_SLATECOM_INTERFACE=m
+CONFIG_MSM_SLATECOM_RPMSG=m
+CONFIG_MSM_SLATERSB=m
+CONFIG_MSM_SLATERSB_RPMSG=m
+CONFIG_QCOM_RPROC_SLATE=m
+CONFIG_RPMSG_QCOM_GLINK_SLATECOM=m
+
+# ─── Internal watchdog ────────────────────────────────────────────────────
+# CONFIG_WATCHDOG_CORE + CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED reboot the kernel
+# if the boot does not "complete" (the USB clk/regulator chain). While that
+# chain is still incomplete on dace the WDT kills the kernel ~8-15s after the
+# modules load (init alive -> black -> EDL), so they stay off. The ABL watchdog
+# is not touched: this is Qualcomm's internal kernel WDT.
+# CONFIG_WATCHDOG_CORE is not set
+# CONFIG_WATCHDOG_HANDLE_BOOT_ENABLED is not set
+
+# ─── STACKPROTECTOR: compatibility with the vendor touch modules ──────────
+# The Mobvoi .ko's were built with STACKPROTECTOR_STRONG and need
+# __stack_chk_fail exported, which only happens with CONFIG_STACKPROTECTOR=y.
+# The other symbols they miss (__cfi_slowpath_diag,
+# __ubsan_handle_cfi_check_fail_abort) come from dace-stock-stubs.patch.
+CONFIG_STACKPROTECTOR=y
+CONFIG_STACKPROTECTOR_STRONG=y
+
+# ─── WQ_WATCHDOG (smblite charger workqueue) ──────────────────────────────
+# It panics the kernel when the charger workqueue (qpnp-smblite) freezes
+# waiting for VDD_CX, which does not arrive on dace while the RPM chain is
+# incomplete.
+# CONFIG_WQ_WATCHDOG is not set
+# CONFIG_QCOM_SOC_WATCHDOG is not set
+
+# ─── POWER STATE (/dev/power_state) ───────────────────────────────────────
+# The slate MCU's state peer is Mobvoi's powerstateservice, which opens
+# /dev/power_state. monaco_GKI.config already builds the driver as a module
+# (drivers/soc/qcom/power_state.c); it is restated here so the device fragment
+# is authoritative on it. dace-power-state-stock-abi.patch keeps the uapi
+# numbering the vendor service was built against.
+CONFIG_MSM_POWER_STATE=m
+
+# The fuel gauge (drivers/power/supply/qcom/qti-qbg-main.ko) lives in the same
+# directory as qpnp-smblite-main, which only builds out-of-tree (its
+# smblite-shim.h includes the google-modules/bms gvotable header). That
+# EXT_MODULES unit passes CONFIG_QTI_QBG=m itself, so the gauge is built from
+# this same source and no module here duplicates it: keep CONFIG_QTI_QBG out of
+# the kernel .config.
+
+# ─── TOUCH: Zinitix BT541 (in-tree driver, not enabled) ───────────────────
+# The panel is a Zinitix BT541 on i2c-1 @0x20, behind Mobvoi's own DT contract
+# (compatible "zinitix,zinitix-ts", zinitix,{reset,irq}-gpio, page_size,
+# tsp_vdd_supply_type). The in-tree zinitix binds once the dace DTBs add
+# "zinitix,bt541", but its power-on sequence runs before the DSI panel is
+# unblanked and the chip NACKs (the stock driver gates the sequence on the
+# panel's DRM blank event). Off until that is ported.
+# CONFIG_TOUCHSCREEN_ZINITIX is not set
+
+# ─── SHADOW CALL STACK ────────────────────────────────────────────────────
+# Every module this tree builds is compiled with SCS when the option is on;
+# Kconfig drops it in this configuration, so all of them agree on the ABI.
+# CONFIG_SHADOW_CALL_STACK is not set
