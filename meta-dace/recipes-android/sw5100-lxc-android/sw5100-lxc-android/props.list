@@ -1,0 +1,7 @@
+# The stock /vendor/build.prop carries vendor.gralloc.disable_ubwc=0.
+# Qualcomm's init.qcom.early_boot.sh is meant to flip it to 1 on monaco/SW5100
+# but the container does not run that script reliably. Without =1, QTI gralloc
+# allocates UBWC buffers, and the only launcher-eligible SDE SSPP (plane 70,
+# DMA pipe) cannot scan UBWC: atomic-commit fails with -EINVAL and the launcher
+# loops on `prepare: validate failed`.
+vendor/build.prop|vendor.gralloc.disable_ubwc=1

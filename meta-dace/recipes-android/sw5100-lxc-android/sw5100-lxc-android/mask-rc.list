@@ -1,0 +1,18 @@
+# Vendor init files that drive the USB gadget. AsteroidOS owns configfs g1 end
+# to end (usb-moded binds the UDC once adbd has written its FunctionFS
+# descriptors), so letting Qualcomm's scripts run rewrites g1's functions and
+# configs/b.1 (ffs.adb + ffs.diag + mtp + ptp + mass_storage + accessory + qdss
+# + uac2 + uvc) and binds the UDC first; the gadget then comes up without adb.
+# Only files whose NAME matches the gadget patterns are masked: masking the
+# ones that merely mention a `usb` permission group breaks unrelated QTI
+# services.
+vendor/etc/init/*usb*.rc
+vendor/etc/init/*gadget*.rc
+vendor/etc/init/*configfs*.rc
+
+# pixelstats_vendor is Google's Pixel telemetry daemon. It polls
+# android.frameworks.stats.IStats/default at ~2 Hz forever, but IStats is
+# implemented by the Android framework's statsd, which a Halium container does
+# not run: every poll makes servicemanager fire a ctl.interface_start that init
+# rejects, spamming kmsg for the whole uptime.
+vendor/etc/init/pixelstats-vendor.rc
