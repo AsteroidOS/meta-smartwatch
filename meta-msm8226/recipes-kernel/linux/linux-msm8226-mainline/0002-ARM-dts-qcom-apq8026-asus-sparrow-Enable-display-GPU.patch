@@ -1,0 +1,127 @@
+From d1e6e6a3ccb285d5cd6be5be5a89ac94a03d63c5 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Sun, 11 Oct 2026 10:00:20 +0000
+Subject: [PATCH] ARM: dts: qcom: apq8026-asus-sparrow: Enable display, GPU and
+ ADSP firmware
+
+Wire the RM69032 panel on DSI0 with the supplies, reset GPIO and single
+data lane (downstream lane_map_3012 = physical lane 1) taken from the
+downstream device tree, keep the panel IO rail (l7) always on like the
+downstream kernel does, enable the Adreno 305 and point the ADSP at a
+device-specific firmware path.
+
+Upstream-Status: Pending [AsteroidOS msm8226 mainline port; to be sent to linux-arm-msm once tested]
+---
+ .../dts/qcom/qcom-apq8026-asus-sparrow.dts    | 67 +++++++++++++++++++
+ 1 file changed, 67 insertions(+)
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+index 04d102f59..cae008223 100644
+--- a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
++++ b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+@@ -17,6 +17,15 @@ / {
+ 	qcom,msm-id = <199 0x20000>;
+ 	qcom,board-id = <8 3005>;
+ 
++	aliases {
++		/*
++		 * sdhc_1 (eMMC) and sdhc_2 (SDIO WLAN) probe in random order; the
++		 * initramfs looks for the rootfs on a fixed mmcblk name.
++		 */
++		mmc0 = &sdhc_1;
++		mmc1 = &sdhc_2;
++	};
++
+ 	reserved-memory {
+ 		sbl_region: sbl@2f00000 {
+ 			reg = <0x02f00000 0x100000>;
+@@ -60,6 +69,7 @@ vreg_wlan: wlan-regulator {
+ };
+ 
+ &adsp {
++	firmware-name = "qcom/apq8026/asus/sparrow/adsp.mdt";
+ 	status = "okay";
+ };
+ 
+@@ -94,6 +104,52 @@ bluetooth {
+ 	};
+ };
+ 
++&gpu {
++	status = "okay";
++};
++
++&mdss {
++	/* MDP core clock on while the secure config is restored (see msm_mdss.c) */
++	clocks = <&mmcc MDSS_AHB_CLK>,
++		 <&mmcc MDSS_AXI_CLK>,
++		 <&mmcc MDSS_VSYNC_CLK>,
++		 <&mmcc MDSS_MDP_CLK>;
++	clock-names = "iface",
++		      "bus",
++		      "vsync",
++		      "core";
++	status = "okay";
++};
++
++&mdss_dsi0 {
++	vdda-supply = <&pm8226_l4>;
++	vdd-supply = <&pm8226_l15>;
++	vddio-supply = <&pm8226_l8>;
++
++	panel@0 {
++		compatible = "asus,sparrow-panel-rm69032";
++		reg = <0>;
++
++		reset-gpios = <&tlmm 25 GPIO_ACTIVE_LOW>;
++
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&mdss_dsi0_out>;
++			};
++		};
++	};
++};
++
++&mdss_dsi0_out {
++	remote-endpoint = <&panel_in>;
++	/* single lane on physical lane 1 (downstream lane_map_3012) */
++	data-lanes = <1>;
++};
++
++&mdss_dsi0_phy {
++	vddio-supply = <&pm8226_l8>;
++};
++
+ &pm8226_vib {
+ 	status = "okay";
+ };
+@@ -142,10 +198,19 @@ pm8226_l6: l6 {
+ 		pm8226_l7: l7 {
+ 			regulator-min-microvolt = <1900000>;
+ 			regulator-max-microvolt = <1900000>;
++			/* panel IO supply, kept on by the downstream kernel */
++			regulator-always-on;
+ 		};
+ 		pm8226_l8: l8 {
+ 			regulator-min-microvolt = <1800000>;
+ 			regulator-max-microvolt = <1800000>;
++			/*
++			 * DSI PHY/controller IO rail, but also the APC PLL supply
++			 * (vdd_pll-supply of the CPU clock in the downstream DT, where it
++			 * is always-on): switching it off with the display takes the CPU
++			 * down with it, instantly and silently.
++			 */
++			regulator-always-on;
+ 		};
+ 		pm8226_l9: l9 {
+ 			regulator-min-microvolt = <1800000>;
+@@ -166,6 +231,8 @@ pm8226_l14: l14 {
+ 		pm8226_l15: l15 {
+ 			regulator-min-microvolt = <3000000>;
+ 			regulator-max-microvolt = <3000000>;
++			/* DSI vdd, kept on by the downstream kernel */
++			regulator-always-on;
+ 		};
+ 		pm8226_l16: l16 {
+ 			regulator-min-microvolt = <3000000>;

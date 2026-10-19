@@ -1,0 +1,117 @@
+From 152ece3e49452447322d4733f35406b0e926d345 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Tue, 13 Oct 2026 17:45:00 +0200
+Subject: [PATCH] drm/msm/dsi: wait for the cmd-mode MDP stream before a
+ command DMA
+
+DSI6G before v1.2 has no BLOCK_DMA_WITHIN_FRAME (msm_dsi_host_xfer_prepare
+has a TODO about it): a command DMA (e.g. the DCS brightness write done by
+the panel backlight on every mce display transition) started while the MDP
+is streaming a frame through the command-mode engine corrupts that frame
+(dsi_err_worker: status=4) and leaves the panel showing a truncated frame
+until it is reset. Seen on the APQ8026 ASUS ZenWatch 2 (DSI 6G v1.1.1).
+
+If the command-mode engine is busy (STATUS0.CMD_MODE_MDP_BUSY, which is set
+from the moment the MDP arms a frame, so it never drops with back-to-back
+commits), wait for the controller's CMD_MDP_DONE interrupt before the DMA:
+right after it the next frame cannot start before the next tearcheck vsync,
+the widest window there is without a TE line. Frame trigger and DMA are still
+not serialised when the engine is idle at the time of the check, but this
+takes the ZenWatch 2 from one error per display off/on cycle to none.
+
+Upstream-Status: Pending
+Signed-off-by: Florent Revest <revestflo@gmail.com>
+---
+ drivers/gpu/drm/msm/dsi/dsi_host.c | 51 ++++++++++++++++++++++++++++++
+ 1 file changed, 51 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index 4d75529c0..71c578672 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -132,6 +132,7 @@ struct msm_dsi_host {
+ 	const struct msm_dsi_cfg_handler *cfg_hnd;
+ 
+ 	struct completion dma_comp;
++	struct completion cmd_mdp_comp;
+ 	struct completion video_comp;
+ 	struct mutex dev_mutex;
+ 	struct mutex cmd_mutex;
+@@ -1339,6 +1340,51 @@ int dsi_dma_base_get_v2(struct msm_dsi_host *msm_host, uint64_t *dma_base)
+ 	return 0;
+ }
+ 
++/*
++ * Command-mode counterpart of dsi_wait4video_eng_busy(): DSI6G before v1.2
++ * has no BLOCK_DMA_WITHIN_FRAME, so a command DMA started while the MDP is
++ * streaming a frame through the command-mode engine corrupts the frame
++ * (DSI FIFO error, the panel is left showing a truncated frame).
++ *
++ * Wait for a frame boundary: the MDP stream going busy and idle again.
++ * Right after a frame ends the next one cannot start before the next
++ * tearcheck vsync, the widest window there is without a TE line. If no
++ * frame shows up within one refresh period plus a transfer, nothing is
++ * being rendered and the DMA can go ahead.
++ */
++static void dsi_wait4cmd_mdp_idle(struct msm_dsi_host *msm_host)
++{
++	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
++	u32 data;
++	int ret;
++
++	if (msm_host->mode_flags & MIPI_DSI_MODE_VIDEO)
++		return;
++	if (cfg_hnd->major == MSM_DSI_VER_MAJOR_6G &&
++	    cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V1_2)
++		return;	/* hardware blocks the DMA within a frame */
++	if (!(msm_host->power_on && msm_host->enabled))
++		return;
++
++	/*
++	 * CMD_MODE_MDP_BUSY is set from the moment the MDP arms a frame, not
++	 * only while pixels are on the link, so with back-to-back commits it
++	 * never drops. Wait for the controller's frame-done interrupt instead:
++	 * right after it the next frame cannot start before the next tearcheck
++	 * vsync, the widest window there is without a TE line.
++	 */
++	data = dsi_read(msm_host, REG_DSI_STATUS0);
++	if (!(data & DSI_STATUS0_CMD_MODE_MDP_BUSY))
++		return;
++
++	/* the CMD_MDP_DONE interrupt is enabled with the command mode engine */
++	reinit_completion(&msm_host->cmd_mdp_comp);
++	ret = wait_for_completion_timeout(&msm_host->cmd_mdp_comp,
++					  msecs_to_jiffies(60));
++	if (!ret)
++		pr_warn_ratelimited("%s: no cmd mode frame done\n", __func__);
++}
++
+ static int dsi_cmd_dma_tx(struct msm_dsi_host *msm_host, int len)
+ {
+ 	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
+@@ -1355,6 +1401,7 @@ static int dsi_cmd_dma_tx(struct msm_dsi_host *msm_host, int len)
+ 	reinit_completion(&msm_host->dma_comp);
+ 
+ 	dsi_wait4video_eng_busy(msm_host);
++	dsi_wait4cmd_mdp_idle(msm_host);
+ 
+ 	triggered = msm_dsi_manager_cmd_xfer_trigger(
+ 						msm_host->id, dma_base, len);
+@@ -1606,6 +1653,9 @@ static irqreturn_t dsi_host_irq(int irq, void *ptr)
+ 	if (isr & DSI_IRQ_CMD_DMA_DONE)
+ 		complete(&msm_host->dma_comp);
+ 
++	if (isr & DSI_IRQ_CMD_MDP_DONE)
++		complete(&msm_host->cmd_mdp_comp);
++
+ 	return IRQ_HANDLED;
+ }
+ 
+@@ -1953,6 +2003,7 @@ int msm_dsi_host_init(struct msm_dsi *msm_dsi)
+ 				     msm_host->irq);
+ 
+ 	init_completion(&msm_host->dma_comp);
++	init_completion(&msm_host->cmd_mdp_comp);
+ 	init_completion(&msm_host->video_comp);
+ 	mutex_init(&msm_host->dev_mutex);
+ 	mutex_init(&msm_host->cmd_mutex);

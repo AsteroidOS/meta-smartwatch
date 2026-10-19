@@ -1,0 +1,70 @@
+From 6c0f61c311dcb7f9a92cfaafaf4e03e6c6811639 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:30:44 +0000
+Subject: [PATCH] drm/msm/mdp5: drop stale hwpipe references left behind by
+ suspend/resume
+
+The hwpipe ownership map lives in the mdp5 global (private object) state,
+which drm_atomic_helper_duplicate_state() does not save. When
+drm_atomic_helper_suspend() disables all planes the suspend commit
+releases every hwpipe (and its SMP blocks) in the global state, but
+drm_atomic_helper_resume() then commits the saved plane states, which
+still reference those hwpipes. The planes come back without re-assigning
+anything, so from then on the global state thinks the pipes are free
+while the planes keep using them.
+
+The next plane disable, i.e. the next suspend attempt or the compositor
+exiting, then hits WARN_ON() in mdp5_pipe_release(), the atomic check
+fails with -EINVAL and the system never suspends again (pm_prepare fails
+every 0.5 s with autosleep).
+
+Detect the stale references in the plane atomic check and forget them so
+that the pipe is assigned again like for a brand-new plane.
+---
+ drivers/gpu/drm/msm/disp/mdp5/mdp5_plane.c | 33 ++++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/disp/mdp5/mdp5_plane.c b/drivers/gpu/drm/msm/disp/mdp5/mdp5_plane.c
+index bb1601921..f00317fd3 100644
+--- a/drivers/gpu/drm/msm/disp/mdp5/mdp5_plane.c
++++ b/drivers/gpu/drm/msm/disp/mdp5/mdp5_plane.c
+@@ -216,6 +216,39 @@ static int mdp5_plane_atomic_check_with_state(struct drm_crtc_state *crtc_state,
+ 	if (ret)
+ 		return ret;
+ 
++	/*
++	 * hwpipe ownership is tracked in the mdp5 global (private object) state,
++	 * which drm_atomic_helper_duplicate_state() does not save. After
++	 * drm_atomic_helper_suspend()/resume() the restored plane state still
++	 * references the hwpipe that the suspend commit released, so the plane
++	 * would keep scanning out through a pipe (and SMP blocks) the global
++	 * state considers free, and the next disable would trip the WARN in
++	 * mdp5_pipe_release(). Forget such stale references here and let the
++	 * pipe be assigned again below.
++	 */
++	if (mdp5_state->hwpipe || mdp5_state->r_hwpipe) {
++		struct mdp5_global_state *global_state =
++			mdp5_get_global_state(state->state);
++		struct mdp5_hw_pipe_state *hwpipe_state;
++
++		if (IS_ERR(global_state))
++			return PTR_ERR(global_state);
++
++		hwpipe_state = &global_state->hwpipe;
++		if (mdp5_state->hwpipe &&
++		    hwpipe_state->hwpipe_to_plane[mdp5_state->hwpipe->idx] != plane) {
++			DBG("%s: dropping stale %s reference", plane->name,
++			    mdp5_state->hwpipe->name);
++			mdp5_state->hwpipe = NULL;
++		}
++		if (mdp5_state->r_hwpipe &&
++		    hwpipe_state->hwpipe_to_plane[mdp5_state->r_hwpipe->idx] != plane) {
++			DBG("%s: dropping stale %s reference", plane->name,
++			    mdp5_state->r_hwpipe->name);
++			mdp5_state->r_hwpipe = NULL;
++		}
++	}
++
+ 	if (plane_enabled(state)) {
+ 		unsigned int rotation;
+ 		const struct msm_format *format;

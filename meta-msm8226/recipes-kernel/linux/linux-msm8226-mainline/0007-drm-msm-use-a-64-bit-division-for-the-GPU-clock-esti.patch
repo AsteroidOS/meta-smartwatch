@@ -1,0 +1,35 @@
+From 7eba121810b2023740bb34cf7f63de3c0a651661 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:30:40 +0000
+Subject: [PATCH] drm/msm: use a 64-bit division for the GPU clock estimate
+
+do_div() takes a 32-bit divisor. On GPUs without a working always-on
+counter (a3xx) the cycle/time deltas are garbage and the low 32 bits of
+the divisor can be zero, which traps with "Division by zero in kernel" on
+every retired submit. Use div64_u64().
+---
+ drivers/gpu/drm/msm/msm_gpu.c | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_gpu.c b/drivers/gpu/drm/msm/msm_gpu.c
+index 3947f7ba1..a2aa5e2d5 100644
+--- a/drivers/gpu/drm/msm/msm_gpu.c
++++ b/drivers/gpu/drm/msm/msm_gpu.c
+@@ -670,10 +670,13 @@ static void retire_submit(struct msm_gpu *gpu, struct msm_ringbuffer *ring,
+ 	cycles = stats->cpcycles_end - stats->cpcycles_start;
+ 
+ 	/* Calculate the clock frequency from the number of CP cycles */
+-	if (elapsed) {
+-		clock = cycles * 1000;
+-		do_div(clock, elapsed);
+-	}
++	/*
++	 * do_div() takes a 32-bit divisor; on GPUs without a working
++	 * always-on counter (a3xx) the garbage delta can have zero low bits
++	 * and trap with "Division by zero in kernel" on every retire.
++	 */
++	if (elapsed)
++		clock = div64_u64(cycles * 1000, elapsed);
+ 
+ 	submit->queue->ctx->elapsed_ns += elapsed;
+ 	submit->queue->ctx->cycles     += cycles;

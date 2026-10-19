@@ -1,0 +1,29 @@
+From 972fd4a106f7d6f717b4df53fbb4a5ec5638f250 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:30:41 +0000
+Subject: [PATCH] drm/msm/mdp5: give each pipe three SMP blocks like downstream
+ msm8226
+
+mdp5_smp sizes the shared memory pool per pipe for two lines, i.e. a
+single 4 KiB block for a 320 px RGBA pipe (~3 lines, ~26 us at the 2x DSI
+link rate). Under GPU traffic the fetch stalls for longer than that and the
+DSI lane FIFO underruns (DLN0_HS_FIFO_UNDERFLOW), leaving the panel showing
+a truncated frame. Downstream msm8226 uses qcom,mdss-smp-mb-per-pipe = <3>;
+request nine lines so a pipe gets three blocks.
+---
+ drivers/gpu/drm/msm/disp/mdp5/mdp5_smp.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/mdp5/mdp5_smp.c b/drivers/gpu/drm/msm/disp/mdp5/mdp5_smp.c
+index 500b7dc89..daefd01c5 100644
+--- a/drivers/gpu/drm/msm/disp/mdp5/mdp5_smp.c
++++ b/drivers/gpu/drm/msm/disp/mdp5/mdp5_smp.c
+@@ -127,7 +127,7 @@ uint32_t mdp5_smp_calculate(struct mdp5_smp *smp,
+ 	hsub = info->hsub;
+ 
+ 	/* different if BWC (compressed framebuffer?) enabled: */
+-	nlines = 2;
++	nlines = 9;	/* match downstream msm8226 mdss-smp-mb-per-pipe = 3 (12 KiB) for a 320 px RGBA pipe; 1 block (3 lines) starves under GPU traffic */
+ 
+ 	/* Newer MDPs have split/packing logic, which fetches sub-sampled
+ 	 * U and V components (splits them from Y if necessary) and packs

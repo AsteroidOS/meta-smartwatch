@@ -1,0 +1,80 @@
+From db4d75894ba4e77fce3093560eefa41517999a65 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:30:43 +0000
+Subject: [PATCH] drm/panel: asus-sparrow-rm69032: link rate, brightness clamp
+ and knobs
+
+Explain the inflated horizontal front porch (it only sets the DSI link
+rate on this command-mode panel; 2x the downstream rate drains a frame in
+half a period, 4x made the lane underruns worse), never write brightness
+0 (downstream qcom,mdss-dsi-bl-min-level = <1>), and add two bring-up
+module parameters: no_bl drops the runtime DCS brightness writes (the
+panel is lit to 0xa0 at init instead) and bl_lpm sends them in LP mode
+like downstream does.
+---
+ .../panel-asus-sparrow-rm69032.c              | 30 +++++++++++++++----
+ 1 file changed, 24 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/gpu/drm/panel/msm8226-generated/panel-asus-sparrow-rm69032.c b/drivers/gpu/drm/panel/msm8226-generated/panel-asus-sparrow-rm69032.c
+index a208c4a0c..7a3f46d9d 100644
+--- a/drivers/gpu/drm/panel/msm8226-generated/panel-asus-sparrow-rm69032.c
++++ b/drivers/gpu/drm/panel/msm8226-generated/panel-asus-sparrow-rm69032.c
+@@ -27,6 +27,12 @@
+ #include <drm/drm_panel.h>
+ #include <drm/drm_probe_helper.h>
+ 
++/* bring-up knobs: no_bl=1 drops DCS brightness writes; bl_lpm=1 sends them in LP (downstream does) */
++static bool no_bl;
++module_param(no_bl, bool, 0644);
++static bool bl_lpm;
++module_param(bl_lpm, bool, 0644);
++
+ static bool video_mode;
+ module_param(video_mode, bool, 0444);
+ MODULE_PARM_DESC(video_mode, "Drive the panel in DSI video mode instead of command mode");
+@@ -160,7 +166,11 @@ static int rm69032_sparrow_on(struct rm69032_sparrow *ctx)
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x55, 0xaa, 0x52, 0x08, 0x02);
+ 	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xed,
+ 				     0x48, 0x00, 0xff, 0x13, 0x08, 0x30, 0x0c, 0x04);
+-	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_SET_DISPLAY_BRIGHTNESS, 0x00);
++	/* no_bl test knob: runtime brightness writes are dropped, so light the panel here */
++	if (no_bl)
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_SET_DISPLAY_BRIGHTNESS, 0xa0);
++	else
++		mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_SET_DISPLAY_BRIGHTNESS, 0x00);
+ 	mipi_dsi_usleep_range(&dsi_ctx, 10000, 11000);
+ 	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
+ 	mipi_dsi_msleep(&dsi_ctx, 255);
+@@ -238,10 +248,11 @@ static const struct drm_display_mode rm69032_sparrow_mode = {
+ 	/*
+ 	 * Command-mode panel: the horizontal porches never reach the panel,
+ 	 * they only set the DSI link rate (byte clock = pclk * 24 / 8 on the
+-	 * single lane). Downstream used 4/4/4 (148 Mbit/s, a frame takes a
+-	 * whole refresh period to transfer); the front porch is inflated to
+-	 * double the link rate so that frames drain in half a period and
+-	 * DCS commands have a wide idle gap to land in (no TE on msm8226).
++	 * single lane). Downstream used 4/4/4 (148 Mbit/s): a frame then takes
++	 * ~95 % of the refresh period and the lane FIFO underruns whenever the
++	 * MDP fetch hiccups (DLN0_HS_FIFO_UNDERFLOW, the panel is left black).
++	 * The front porch is inflated to run the link at ~296 Mbit/s so frames
++	 * drain in half a period (4x, ~590 Mbit/s, made the underruns worse).
+ 	 */
+ 	.clock = (320 + 336 + 4 + 4) * (320 + 2 + 2 + 2) * 57 / 1000,
+ 	.hdisplay = 320,
+@@ -275,8 +286,15 @@ static int rm69032_sparrow_bl_update_status(struct backlight_device *bl)
+ 	u8 brightness = backlight_get_brightness(bl);
+ 	int ret;
+ 
++	/* downstream qcom,mdss-dsi-bl-min-level = <1>: the panel is never written 0 */
++	if (brightness < 1)
++		brightness = 1;
++
+ 	/* downstream bl_ctrl_dcs: single byte 0x51, 1..255 */
+-	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
++	if (no_bl)
++		return 0;
++	if (!bl_lpm)
++		dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+ 	ret = mipi_dsi_dcs_write(dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
+ 				 &brightness, sizeof(brightness));
+ 	dsi->mode_flags |= MIPI_DSI_MODE_LPM;

@@ -1,0 +1,41 @@
+From 64c341a631234aee73dcce59081bbc23d4c90b03 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:30:42 +0000
+Subject: [PATCH] ARM: dts: qcom: apq8026-asus-sparrow: route the panel TE to
+ the MDP
+
+The ZenWatch 2 wires the RM69032 tearing-effect output to gpio24
+(downstream qcom,platform-te-gpio, te-using-te-pin); select the mdp_vsync
+function on it so the pingpong tearcheck can sync frames to the panel.
+---
+ arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+index cae008223..713bfc578 100644
+--- a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
++++ b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+@@ -118,6 +118,8 @@ &mdss {
+ 		      "bus",
+ 		      "vsync",
+ 		      "core";
++	pinctrl-names = "default";
++	pinctrl-0 = <&mdss_te_default_state>;
+ 	status = "okay";
+ };
+ 
+@@ -337,6 +339,14 @@ &smbb {
+ };
+ 
+ &tlmm {
++	/* panel TE on gpio24 (downstream qcom,platform-te-gpio) */
++	mdss_te_default_state: mdss-te-default-state {
++		pins = "gpio24";
++		function = "mdp_vsync";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
+ 	blsp1_uart1_default_state: blsp1-uart1-default-state {
+ 		pins = "gpio0", "gpio1", "gpio2", "gpio3";
+ 		function = "blsp_uart1";

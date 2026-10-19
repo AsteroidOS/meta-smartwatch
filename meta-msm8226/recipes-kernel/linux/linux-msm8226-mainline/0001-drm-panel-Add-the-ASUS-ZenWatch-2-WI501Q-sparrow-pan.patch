@@ -1,0 +1,432 @@
+From 562645df94a00f32b89747e6973b3f168ad2a9e7 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Mon, 19 Oct 2026 21:44:29 +0000
+Subject: [PATCH] drm/panel: Add the ASUS ZenWatch 2 WI501Q (sparrow) panel
+ driver
+
+Generated with linux-mdss-dsi-panel-driver-generator from the downstream
+android-msm-sparrow-3.10 device tree, then hand-edited: Raydium RM69032
+320x320 command-mode AMOLED. The stock driver reads the panel ID (DCS 0xDA)
+and sends one of two init sequences; both are kept and selected the same
+way.
+
+Brightness is a single-byte DCS 0x51 write as downstream does it. The panel
+runs in DSI command mode; a video_mode module parameter is kept as a
+debugging fallback.
+
+Upstream-Status: Pending [AsteroidOS msm8226 mainline port; to be sent to linux-arm-msm once tested]
+---
+ .../gpu/drm/panel/msm8226-generated/Kconfig   |   4 +
+ .../gpu/drm/panel/msm8226-generated/Makefile  |   1 +
+ .../panel-asus-sparrow-rm69032.c              | 381 ++++++++++++++++++
+ 3 files changed, 386 insertions(+)
+ create mode 100644 drivers/gpu/drm/panel/msm8226-generated/panel-asus-sparrow-rm69032.c
+
+diff --git a/drivers/gpu/drm/panel/msm8226-generated/Kconfig b/drivers/gpu/drm/panel/msm8226-generated/Kconfig
+index 52de0addc..ad94e073c 100644
+--- a/drivers/gpu/drm/panel/msm8226-generated/Kconfig
++++ b/drivers/gpu/drm/panel/msm8226-generated/Kconfig
+@@ -13,4 +13,8 @@ config DRM_PANEL_LG_LENOK_LG4237
+ 	tristate "Lg LENOK LG4237"
+ 	default DRM_PANEL_MSM8226_GENERATED
+ 
++config DRM_PANEL_ASUS_SPARROW_RM69032
++	tristate "ASUS ZenWatch 2 WI501Q (sparrow) RM69032 320x320"
++	default DRM_PANEL_MSM8226_GENERATED
++
+ endmenu
+diff --git a/drivers/gpu/drm/panel/msm8226-generated/Makefile b/drivers/gpu/drm/panel/msm8226-generated/Makefile
+index 422833286..49bb7ced9 100644
+--- a/drivers/gpu/drm/panel/msm8226-generated/Makefile
++++ b/drivers/gpu/drm/panel/msm8226-generated/Makefile
+@@ -1,2 +1,3 @@
+ obj-$(CONFIG_DRM_PANEL_HTC_MEMUL_NOVATEK35521) += panel-htc-memul-novatek35521.o
+ obj-$(CONFIG_DRM_PANEL_LG_LENOK_LG4237) += panel-lg-lenok-lg4237.o
++obj-$(CONFIG_DRM_PANEL_ASUS_SPARROW_RM69032) += panel-asus-sparrow-rm69032.o
+diff --git a/drivers/gpu/drm/panel/msm8226-generated/panel-asus-sparrow-rm69032.c b/drivers/gpu/drm/panel/msm8226-generated/panel-asus-sparrow-rm69032.c
+new file mode 100644
+index 000000000..a208c4a0c
+--- /dev/null
++++ b/drivers/gpu/drm/panel/msm8226-generated/panel-asus-sparrow-rm69032.c
+@@ -0,0 +1,381 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * DRM panel driver for the Raydium RM69032 based 320x320 command-mode AMOLED
++ * of the ASUS ZenWatch 2 WI501Q ("sparrow").
++ *
++ * Generated with linux-mdss-dsi-panel-driver-generator from the downstream
++ * android-msm-sparrow-3.10 device tree (dsi-panel-rm69032-320x320-cmd.dtsi),
++ * then hand-edited:
++ *  - the stock driver reads the panel ID (DCS 0xDA) and picks one of two init
++ *    sequences ("V2" for IDs 0x00/0x01/0xFE, "V3" for 0x02 and anything else),
++ *    both are kept here;
++ *  - brightness is a single-byte DCS 0x51 write, as downstream does it;
++ *  - the panel runs in DSI command mode, as downstream does. A video_mode
++ *    module parameter is kept as a debugging fallback.
++ */
++
++#include <linux/backlight.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++
++#include <video/mipi_display.h>
++
++#include <drm/drm_mipi_dsi.h>
++#include <drm/drm_modes.h>
++#include <drm/drm_panel.h>
++#include <drm/drm_probe_helper.h>
++
++static bool video_mode;
++module_param(video_mode, bool, 0444);
++MODULE_PARM_DESC(video_mode, "Drive the panel in DSI video mode instead of command mode");
++
++/* Bytes that differ between the V2 and V3 init sequences */
++struct rm69032_variant {
++	u8 bd[4];	/* 0xBD/0xBE/0xBF payload (last byte differs per reg) */
++	u8 c3_1;	/* 0xC3 second byte */
++	u8 b0;		/* 0xB0 (x3) */
++	u8 b7;		/* 0xB7 (x3) */
++	u8 cf_3;	/* 0xCF fourth byte */
++};
++
++static const struct rm69032_variant rm69032_v2 = {
++	.bd = { 0x01, 0x90, 0x14, 0x14 }, .c3_1 = 0x15, .b0 = 0x00, .b7 = 0x35, .cf_3 = 0xef,
++};
++
++static const struct rm69032_variant rm69032_v3 = {
++	.bd = { 0x03, 0x20, 0x14, 0x4b }, .c3_1 = 0x95, .b0 = 0x03, .b7 = 0x36, .cf_3 = 0xe8,
++};
++
++struct rm69032_sparrow {
++	struct drm_panel panel;
++	struct mipi_dsi_device *dsi;
++	struct gpio_desc *reset_gpio;
++	const struct rm69032_variant *variant;
++};
++
++static inline
++struct rm69032_sparrow *to_rm69032_sparrow(struct drm_panel *panel)
++{
++	return container_of_const(panel, struct rm69032_sparrow, panel);
++}
++
++static void rm69032_sparrow_reset(struct rm69032_sparrow *ctx)
++{
++	/* downstream qcom,mdss-dsi-reset-sequence = <1 20>, <0 1>, <1 20> */
++	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
++	msleep(20);
++	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
++	usleep_range(1000, 2000);
++	gpiod_set_value_cansleep(ctx->reset_gpio, 0);
++	msleep(20);
++}
++
++static void rm69032_sparrow_detect_variant(struct rm69032_sparrow *ctx)
++{
++	struct mipi_dsi_device *dsi = ctx->dsi;
++	u8 id = 0xff;
++	int ret;
++
++	if (ctx->variant)
++		return;
++
++	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
++	ret = mipi_dsi_dcs_read(dsi, 0xda, &id, sizeof(id));
++	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
++
++	/* Mirror the downstream decision table (unknown ID -> V3) */
++	if (ret == sizeof(id) && (id == 0x00 || id == 0x01 || id == 0xfe))
++		ctx->variant = &rm69032_v2;
++	else
++		ctx->variant = &rm69032_v3;
++
++	dev_info(&dsi->dev, "panel id 0x%02x (read %d) -> %s init sequence\n",
++		 id, ret, ctx->variant == &rm69032_v2 ? "V2" : "V3");
++}
++
++static void rm69032_write3(struct mipi_dsi_multi_context *dsi_ctx, u8 cmd, u8 val)
++{
++	u8 buf[4] = { cmd, val, val, val };
++
++	mipi_dsi_dcs_write_buffer_multi(dsi_ctx, buf, sizeof(buf));
++}
++
++static int rm69032_sparrow_on(struct rm69032_sparrow *ctx)
++{
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
++	const struct rm69032_variant *v = ctx->variant;
++	u8 buf[8];
++
++	ctx->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
++
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x55, 0xaa, 0x52, 0x08, 0x00);
++	buf[0] = 0xbd; memcpy(&buf[1], v->bd, 4); buf[5] = 0x00;
++	mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, buf, 6);
++	buf[0] = 0xbe; buf[5] = 0x01;
++	mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, buf, 6);
++	buf[0] = 0xbf; buf[5] = 0x00;
++	mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, buf, 6);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbb, 0x07, 0x07, 0x07);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xd0, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xd1, 0x00, 0x00, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xd2, 0x00, 0x00, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xd3, 0x00, 0x00, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xc7, 0x40);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x55, 0xaa, 0x52, 0x08, 0x02);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xeb, 0x02);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf5, 0x10);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xed,
++				     0x48, 0x00, 0xe0, 0x13, 0x08, 0x00, 0x0c, 0x04);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xc7,
++				     0x0f, 0x05, 0x00, 0x0f, 0x43, 0x00, 0x88, 0x22);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xfe, 0x08, 0x50);
++	buf[0] = 0xc3; buf[1] = 0xf2; buf[2] = v->c3_1; buf[3] = 0x04;
++	mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, buf, 4);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xe9, 0x00, 0x36, 0x38);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xca, 0x04);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x55, 0xaa, 0x52, 0x08, 0x01);
++	rm69032_write3(&dsi_ctx, 0xb0, v->b0);
++	rm69032_write3(&dsi_ctx, 0xb1, 0x05);
++	rm69032_write3(&dsi_ctx, 0xb2, 0x01);
++	rm69032_write3(&dsi_ctx, 0xb4, 0x07);
++	rm69032_write3(&dsi_ctx, 0xb5, 0x03);
++	rm69032_write3(&dsi_ctx, 0xb6, 0x55);
++	rm69032_write3(&dsi_ctx, 0xb7, v->b7);
++	rm69032_write3(&dsi_ctx, 0xb8, 0x23);
++	rm69032_write3(&dsi_ctx, 0xb9, 0x03);
++	rm69032_write3(&dsi_ctx, 0xba, 0x03);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xbe, 0x32, 0x30, 0x70);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xc2,
++				     0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
++				     0x0b, 0x0b, 0x0b, 0x0b, 0x0b);
++	buf[0] = 0xcf; buf[1] = 0xff; buf[2] = 0xd4; buf[3] = 0x95; buf[4] = v->cf_3;
++	buf[5] = 0x4f; buf[6] = 0x00; buf[7] = 0x24;
++	mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, buf, 8);
++	mipi_dsi_dcs_set_tear_on_multi(&dsi_ctx, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_SET_ADDRESS_MODE, 0x00);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xc0, 0x28);
++	mipi_dsi_turn_on_peripheral_multi(&dsi_ctx);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x55, 0xaa, 0x52, 0x08, 0x02);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xed,
++				     0x48, 0x00, 0xff, 0x13, 0x08, 0x30, 0x0c, 0x04);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_SET_DISPLAY_BRIGHTNESS, 0x00);
++	mipi_dsi_usleep_range(&dsi_ctx, 10000, 11000);
++	mipi_dsi_dcs_exit_sleep_mode_multi(&dsi_ctx);
++	mipi_dsi_msleep(&dsi_ctx, 255);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x55, 0xaa, 0x52, 0x08, 0x02);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xed,
++				     0x48, 0x00, 0xfe, 0x13, 0x08, 0x30, 0x0c, 0x04);
++	mipi_dsi_msleep(&dsi_ctx, 20);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xed,
++				     0x48, 0x00, 0xe6, 0x13, 0x08, 0x30, 0x0c, 0x04);
++	mipi_dsi_msleep(&dsi_ctx, 20);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xed,
++				     0x48, 0x00, 0xe2, 0x13, 0x08, 0x30, 0x0c, 0x04);
++	mipi_dsi_msleep(&dsi_ctx, 20);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xed,
++				     0x48, 0x00, 0xe0, 0x13, 0x08, 0x30, 0x0c, 0x04);
++	mipi_dsi_msleep(&dsi_ctx, 20);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xed,
++				     0x48, 0x00, 0xe0, 0x13, 0x08, 0x00, 0x0c, 0x04);
++	mipi_dsi_msleep(&dsi_ctx, 20);
++	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xf0, 0x55, 0xaa, 0x52, 0x08, 0x00);
++
++	return dsi_ctx.accum_err;
++}
++
++static int rm69032_sparrow_off(struct rm69032_sparrow *ctx)
++{
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
++
++	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
++
++	mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
++	mipi_dsi_msleep(&dsi_ctx, 50);
++	mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
++	mipi_dsi_msleep(&dsi_ctx, 120);
++
++	return dsi_ctx.accum_err;
++}
++
++static int rm69032_sparrow_prepare(struct drm_panel *panel)
++{
++	struct rm69032_sparrow *ctx = to_rm69032_sparrow(panel);
++	struct device *dev = &ctx->dsi->dev;
++	int ret;
++
++	rm69032_sparrow_reset(ctx);
++	rm69032_sparrow_detect_variant(ctx);
++
++	ret = rm69032_sparrow_on(ctx);
++	if (ret < 0) {
++		dev_err(dev, "Failed to initialize panel: %d\n", ret);
++		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
++		return ret;
++	}
++
++	return 0;
++}
++
++static int rm69032_sparrow_unprepare(struct drm_panel *panel)
++{
++	struct rm69032_sparrow *ctx = to_rm69032_sparrow(panel);
++	struct device *dev = &ctx->dsi->dev;
++	int ret;
++
++	ret = rm69032_sparrow_off(ctx);
++	if (ret < 0)
++		dev_err(dev, "Failed to un-initialize panel: %d\n", ret);
++
++	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
++
++	return 0;
++}
++
++static const struct drm_display_mode rm69032_sparrow_mode = {
++	/*
++	 * Command-mode panel: the horizontal porches never reach the panel,
++	 * they only set the DSI link rate (byte clock = pclk * 24 / 8 on the
++	 * single lane). Downstream used 4/4/4 (148 Mbit/s, a frame takes a
++	 * whole refresh period to transfer); the front porch is inflated to
++	 * double the link rate so that frames drain in half a period and
++	 * DCS commands have a wide idle gap to land in (no TE on msm8226).
++	 */
++	.clock = (320 + 336 + 4 + 4) * (320 + 2 + 2 + 2) * 57 / 1000,
++	.hdisplay = 320,
++	.hsync_start = 320 + 336,
++	.hsync_end = 320 + 336 + 4,
++	.htotal = 320 + 336 + 4 + 4,
++	.vdisplay = 320,
++	.vsync_start = 320 + 2,
++	.vsync_end = 320 + 2 + 2,
++	.vtotal = 320 + 2 + 2 + 2,
++	.width_mm = 29,
++	.height_mm = 29,
++	.type = DRM_MODE_TYPE_DRIVER,
++};
++
++static int rm69032_sparrow_get_modes(struct drm_panel *panel,
++				     struct drm_connector *connector)
++{
++	return drm_connector_helper_get_modes_fixed(connector, &rm69032_sparrow_mode);
++}
++
++static const struct drm_panel_funcs rm69032_sparrow_panel_funcs = {
++	.prepare = rm69032_sparrow_prepare,
++	.unprepare = rm69032_sparrow_unprepare,
++	.get_modes = rm69032_sparrow_get_modes,
++};
++
++static int rm69032_sparrow_bl_update_status(struct backlight_device *bl)
++{
++	struct mipi_dsi_device *dsi = bl_get_data(bl);
++	u8 brightness = backlight_get_brightness(bl);
++	int ret;
++
++	/* downstream bl_ctrl_dcs: single byte 0x51, 1..255 */
++	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
++	ret = mipi_dsi_dcs_write(dsi, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
++				 &brightness, sizeof(brightness));
++	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
++
++	return ret < 0 ? ret : 0;
++}
++
++static const struct backlight_ops rm69032_sparrow_bl_ops = {
++	.update_status = rm69032_sparrow_bl_update_status,
++};
++
++static struct backlight_device *
++rm69032_sparrow_create_backlight(struct mipi_dsi_device *dsi)
++{
++	struct device *dev = &dsi->dev;
++	const struct backlight_properties props = {
++		.type = BACKLIGHT_RAW,
++		.brightness = 255,
++		.max_brightness = 255,
++	};
++
++	return devm_backlight_device_register(dev, dev_name(dev), dev, dsi,
++					      &rm69032_sparrow_bl_ops, &props);
++}
++
++static int rm69032_sparrow_probe(struct mipi_dsi_device *dsi)
++{
++	struct device *dev = &dsi->dev;
++	struct rm69032_sparrow *ctx;
++	int ret;
++
++	ctx = devm_drm_panel_alloc(dev, struct rm69032_sparrow, panel,
++				   &rm69032_sparrow_panel_funcs,
++				   DRM_MODE_CONNECTOR_DSI);
++	if (IS_ERR(ctx))
++		return PTR_ERR(ctx);
++
++	ctx->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(ctx->reset_gpio))
++		return dev_err_probe(dev, PTR_ERR(ctx->reset_gpio),
++				     "Failed to get reset-gpios\n");
++
++	ctx->dsi = dsi;
++	mipi_dsi_set_drvdata(dsi, ctx);
++
++	dsi->lanes = 1;
++	dsi->format = MIPI_DSI_FMT_RGB888;
++	dsi->mode_flags = MIPI_DSI_MODE_NO_EOT_PACKET |
++			  MIPI_DSI_CLOCK_NON_CONTINUOUS;
++	if (video_mode)
++		dsi->mode_flags |= MIPI_DSI_MODE_VIDEO |
++				   MIPI_DSI_MODE_VIDEO_SYNC_PULSE;
++
++	ctx->panel.prepare_prev_first = true;
++
++	ctx->panel.backlight = rm69032_sparrow_create_backlight(dsi);
++	if (IS_ERR(ctx->panel.backlight))
++		return dev_err_probe(dev, PTR_ERR(ctx->panel.backlight),
++				     "Failed to create backlight\n");
++
++	drm_panel_add(&ctx->panel);
++
++	ret = mipi_dsi_attach(dsi);
++	if (ret < 0) {
++		drm_panel_remove(&ctx->panel);
++		return dev_err_probe(dev, ret, "Failed to attach to DSI host\n");
++	}
++
++	return 0;
++}
++
++static void rm69032_sparrow_remove(struct mipi_dsi_device *dsi)
++{
++	struct rm69032_sparrow *ctx = mipi_dsi_get_drvdata(dsi);
++	int ret;
++
++	ret = mipi_dsi_detach(dsi);
++	if (ret < 0)
++		dev_err(&dsi->dev, "Failed to detach from DSI host: %d\n", ret);
++
++	drm_panel_remove(&ctx->panel);
++}
++
++static const struct of_device_id rm69032_sparrow_of_match[] = {
++	{ .compatible = "asus,sparrow-panel-rm69032" },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, rm69032_sparrow_of_match);
++
++static struct mipi_dsi_driver rm69032_sparrow_driver = {
++	.probe = rm69032_sparrow_probe,
++	.remove = rm69032_sparrow_remove,
++	.driver = {
++		.name = "panel-asus-sparrow-rm69032",
++		.of_match_table = rm69032_sparrow_of_match,
++	},
++};
++module_mipi_dsi_driver(rm69032_sparrow_driver);
++
++MODULE_AUTHOR("Florent Revest <revestflo@gmail.com>");
++MODULE_DESCRIPTION("DRM driver for the ASUS ZenWatch 2 (sparrow) RM69032 panel");
++MODULE_LICENSE("GPL");

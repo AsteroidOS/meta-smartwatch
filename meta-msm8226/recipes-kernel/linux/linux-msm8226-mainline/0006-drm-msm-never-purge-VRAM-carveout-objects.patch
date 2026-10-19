@@ -1,0 +1,38 @@
+From 35654a864cf71c29a3328e78f19382ca502cf27b Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:30:39 +0000
+Subject: [PATCH] drm/msm: never purge VRAM carveout objects
+
+Objects allocated from the VRAM carveout (msm.allow_vram_carveout=1, the
+only option on msm8226 which has no IOMMU) have no shmem backing file.
+When the shrinker picks one that userspace marked MADV_DONTNEED (Mesa does
+that for its bo cache), msm_gem_purge() calls shmem_truncate_range() on
+file_inode(NULL) and kswapd oopses as soon as there is memory pressure.
+
+Treat VRAM objects as unpurgeable, like imported and pinned ones.
+---
+ drivers/gpu/drm/msm/msm_gem.h | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_gem.h b/drivers/gpu/drm/msm/msm_gem.h
+index ea001b0a6..2027a33d4 100644
+--- a/drivers/gpu/drm/msm/msm_gem.h
++++ b/drivers/gpu/drm/msm/msm_gem.h
+@@ -227,10 +227,15 @@ msm_gem_assert_locked(struct drm_gem_object *obj)
+ 	);
+ }
+ 
+-/* imported/exported objects are not purgeable: */
++/*
++ * imported/exported objects are not purgeable; neither are VRAM carveout
++ * objects: they have no shmem file, so msm_gem_purge() would truncate
++ * file_inode(NULL) (NULL deref in kswapd on msm.allow_vram_carveout=1).
++ */
+ static inline bool is_unpurgeable(struct msm_gem_object *msm_obj)
+ {
+-	return drm_gem_is_imported(&msm_obj->base) || msm_obj->pin_count;
++	return drm_gem_is_imported(&msm_obj->base) || msm_obj->pin_count ||
++	       msm_obj->vram_node;
+ }
+ 
+ static inline bool is_purgeable(struct msm_gem_object *msm_obj)

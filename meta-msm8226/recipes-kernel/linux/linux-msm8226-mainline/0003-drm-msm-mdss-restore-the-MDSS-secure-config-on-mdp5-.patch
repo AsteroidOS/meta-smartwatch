@@ -1,0 +1,102 @@
+From bab2226ee2b9425ea529b753fcea8486884645d1 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Mon, 12 Oct 2026 22:00:00 +0200
+Subject: [PATCH] drm/msm/mdss: restore the MDSS secure config on mdp5 resume
+
+On the APQ8026 ASUS ZenWatch 2 (sparrow) every power collapse of the MDSS
+GDSC drops the TrustZone xPU configuration of the MDSS block: afterwards all
+MDSS, DSI controller and DSI PHY/PLL register accesses end in an external
+abort ("Unhandled fault: external abort on non-linefetch" in
+dsi_pll_28nm_clk_recalc_rate during the DSI PHY probe, right after the
+first mdss runtime suspend/resume cycle), which makes the boot look like a
+hard hang.
+
+The downstream mdss_mdp driver handles this with a GDSC regulator notifier
+that calls scm_restore_sec_cfg(SEC_DEVICE_MDSS /* 1 */, 0) on every power-on
+with the AHB, AXI and MDP core clocks enabled. Do the same on every runtime
+resume of the mdp5 mdss when TZ implements the call, and accept an optional
+fourth "core" clock (allowed by the qcom,mdss binding) so the MDP core clock
+is running during the SCM call.
+
+Verified on sparrow: a manual SW_COLLAPSE/restore of the MDSS GDSC leaves
+0xfd900000 unreadable; qcom_scm_restore_sec_cfg(1, 0) makes it readable
+again.
+
+Upstream-Status: Pending
+Signed-off-by: Florent Revest <revestflo@gmail.com>
+---
+ drivers/gpu/drm/msm/msm_mdss.c | 33 ++++++++++++++++++++++++++++++++-
+ 1 file changed, 32 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_mdss.c b/drivers/gpu/drm/msm/msm_mdss.c
+index 709979fcf..ceae5db30 100644
+--- a/drivers/gpu/drm/msm/msm_mdss.c
++++ b/drivers/gpu/drm/msm/msm_mdss.c
+@@ -6,6 +6,7 @@
+ #include <linux/bitfield.h>
+ #include <linux/clk.h>
+ #include <linux/delay.h>
++#include <linux/firmware/qcom/qcom_scm.h>
+ #include <linux/interconnect.h>
+ #include <linux/irq.h>
+ #include <linux/irqchip.h>
+@@ -285,6 +286,31 @@ const struct msm_mdss_data *msm_mdss_get_mdss_data(struct device *dev)
+ 	return mdss->mdss_data;
+ }
+ 
++/*
++ * Downstream SEC_DEVICE_MDSS: the TrustZone device id of the MDSS xPU.
++ *
++ * On (at least) the APQ8026 ASUS ZenWatch 2, every power collapse of the
++ * MDSS GDSC drops the secure (xPU) configuration of the block: all MDSS, DSI
++ * and DSI PHY/PLL register accesses then end in an external abort until the
++ * secure config is restored by TZ. The downstream mdss_mdp driver does this
++ * from a GDSC regulator notifier on every power-on; do the same on every
++ * runtime resume, with the AHB/AXI/core clocks enabled.
++ */
++#define MDSS_SEC_DEVICE_ID	1
++
++static void mdp5_mdss_restore_sec_cfg(struct msm_mdss *msm_mdss)
++{
++	int ret;
++
++	if (!qcom_scm_restore_sec_cfg_available())
++		return;
++
++	ret = qcom_scm_restore_sec_cfg(MDSS_SEC_DEVICE_ID, 0);
++	if (ret)
++		dev_warn_once(msm_mdss->dev,
++			      "failed to restore MDSS secure config: %d\n", ret);
++}
++
+ static int msm_mdss_enable(struct msm_mdss *msm_mdss)
+ {
+ 	int ret, i;
+@@ -310,6 +336,9 @@ static int msm_mdss_enable(struct msm_mdss *msm_mdss)
+ 		return ret;
+ 	}
+ 
++	if (msm_mdss->is_mdp5)
++		mdp5_mdss_restore_sec_cfg(msm_mdss);
++
+ 	/*
+ 	 * Register access requires MDSS_MDP_CLK, which is not enabled by the
+ 	 * mdss on mdp5 hardware. Skip it for now.
+@@ -409,7 +438,7 @@ static int msm_mdss_reset(struct device *dev)
+ /*
+  * MDP5 MDSS uses at most three specified clocks.
+  */
+-#define MDP5_MDSS_NUM_CLOCKS 3
++#define MDP5_MDSS_NUM_CLOCKS 4
+ static int mdp5_mdss_parse_clock(struct platform_device *pdev, struct clk_bulk_data **clocks)
+ {
+ 	struct clk_bulk_data *bulk;
+@@ -426,6 +455,8 @@ static int mdp5_mdss_parse_clock(struct platform_device *pdev, struct clk_bulk_d
+ 	bulk[num_clocks++].id = "iface";
+ 	bulk[num_clocks++].id = "bus";
+ 	bulk[num_clocks++].id = "vsync";
++	/* optional: lets the secure config be restored with the core clock on */
++	bulk[num_clocks++].id = "core";
+ 
+ 	ret = devm_clk_bulk_get_optional(&pdev->dev, num_clocks, bulk);
+ 	if (ret)

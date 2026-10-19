@@ -1,0 +1,48 @@
+From 7ca61f747831141cf95f1f9aed2984a361539e0a Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:30:42 +0000
+Subject: [PATCH] drm/msm/mdp5: add a tearcheck_height module parameter
+
+Bring-up knob for command-mode panels: msm.tearcheck_height overrides
+PP_SYNC_CONFIG_HEIGHT. 0 keeps the driver's vtotal (counter-driven frames
+for panels without a TE line); 65520 makes the pingpong wait for the
+panel TE only, which freezes the display if TE is not actually wired.
+---
+ drivers/gpu/drm/msm/disp/mdp5/mdp5_cmd_encoder.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/mdp5/mdp5_cmd_encoder.c b/drivers/gpu/drm/msm/disp/mdp5/mdp5_cmd_encoder.c
+index 2736b8e87..f92b57407 100644
+--- a/drivers/gpu/drm/msm/disp/mdp5/mdp5_cmd_encoder.c
++++ b/drivers/gpu/drm/msm/disp/mdp5/mdp5_cmd_encoder.c
+@@ -6,6 +6,8 @@
+ #include <drm/drm_crtc.h>
+ #include <drm/drm_probe_helper.h>
+ 
++#include <linux/moduleparam.h>
++
+ #include "mdp5_kms.h"
+ 
+ #ifdef CONFIG_DRM_MSM_DSI
+@@ -17,6 +19,11 @@ static struct mdp5_kms *get_kms(struct drm_encoder *encoder)
+ }
+ 
+ #define VSYNC_CLK_RATE 19200000
++/* 0 = vtotal (counter-driven, panels without TE); bring-up knob: 65520 = TE-only */
++static unsigned int tearcheck_height;
++MODULE_PARM_DESC(tearcheck_height, "PP_SYNC_CONFIG_HEIGHT override (0 = vtotal)");
++module_param(tearcheck_height, uint, 0600);
++
+ static int pingpong_tearcheck_setup(struct drm_encoder *encoder,
+ 				    struct drm_display_mode *mode)
+ {
+@@ -64,7 +71,8 @@ static int pingpong_tearcheck_setup(struct drm_encoder *encoder,
+ 	 */
+ 	mdp5_write(mdp5_kms, REG_MDP5_PP_SYNC_CONFIG_VSYNC(pp_id), cfg);
+ 	mdp5_write(mdp5_kms,
+-		REG_MDP5_PP_SYNC_CONFIG_HEIGHT(pp_id), mode->vtotal);
++		REG_MDP5_PP_SYNC_CONFIG_HEIGHT(pp_id),
++		tearcheck_height ? tearcheck_height : mode->vtotal);
+ 
+ 	mdp5_write(mdp5_kms,
+ 		REG_MDP5_PP_VSYNC_INIT_VAL(pp_id), mode->vdisplay);

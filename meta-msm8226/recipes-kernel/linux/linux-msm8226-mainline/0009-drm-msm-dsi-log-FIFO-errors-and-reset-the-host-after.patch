@@ -1,0 +1,54 @@
+From 3b66b4ea420bed5b8019db570dee01efd062b98c Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:30:41 +0000
+Subject: [PATCH] drm/msm/dsi: log FIFO errors and reset the host after a lane
+ underflow
+
+Print the raw FIFO_STATUS and STATUS0 on a FIFO error so lane underruns
+can be told from MDP underflows, and remember a DLN0_HS_FIFO_UNDERFLOW for
+the error worker: such an underrun leaves the DSI 6G v1.1 controller in
+the middle of a packet and the following frames never reach the panel
+correctly until a software reset.
+---
+ drivers/gpu/drm/msm/dsi/dsi_host.c | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index 71c578672..95e8c015e 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -133,6 +133,7 @@ struct msm_dsi_host {
+ 
+ 	struct completion dma_comp;
+ 	struct completion cmd_mdp_comp;
++	u32 fifo_status_err;
+ 	struct completion video_comp;
+ 	struct mutex dev_mutex;
+ 	struct mutex cmd_mutex;
+@@ -1520,8 +1521,15 @@ static void dsi_err_worker(struct work_struct *work)
+ 	u32 status = msm_host->err_work_state;
+ 
+ 	pr_err_ratelimited("%s: status=%x\n", __func__, status);
+-	if (status & DSI_ERR_STATE_MDP_FIFO_UNDERFLOW)
++	/*
++	 * A lane FIFO underrun leaves the controller mid-packet; without a
++	 * reset the following frames never reach the panel correctly (it
++	 * shows garbage or black until the next full re-init).
++	 */
++	if ((status & DSI_ERR_STATE_MDP_FIFO_UNDERFLOW) ||
++	    (msm_host->fifo_status_err & DSI_FIFO_STATUS_DLN0_HS_FIFO_UNDERFLOW))
+ 		dsi_sw_reset(msm_host);
++	msm_host->fifo_status_err = 0;
+ 
+ 	/* It is safe to clear here because error irq is disabled. */
+ 	msm_host->err_work_state = 0;
+@@ -1580,6 +1588,9 @@ static void dsi_fifo_status(struct msm_dsi_host *msm_host)
+ 
+ 	/* fifo underflow, overflow */
+ 	if (status) {
++		pr_err_ratelimited("dsi fifo error: FIFO_STATUS=0x%08x STATUS0=0x%08x\n",
++				   status, dsi_read(msm_host, REG_DSI_STATUS0));
++		msm_host->fifo_status_err |= status;
+ 		dsi_write(msm_host, REG_DSI_FIFO_STATUS, status);
+ 		msm_host->err_work_state |= DSI_ERR_STATE_FIFO;
+ 		if (status & DSI_FIFO_STATUS_CMD_MDP_FIFO_UNDERFLOW)

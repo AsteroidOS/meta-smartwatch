@@ -1,0 +1,226 @@
+From bec967a09f80519459cd498bea4c9d16983e3c75 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:30:41 +0000
+Subject: [PATCH] drm/msm: serialise DSI command DMAs against command-mode
+ frames
+
+DSI 6G before v1.2 has no BLOCK_DMA_WITHIN_FRAME: a command DMA (such as
+the DCS brightness write the panel backlight does on every mce display
+transition) started while the MDP streams a frame through the command
+mode engine breaks the packet boundary. The panel then parses pixel bytes
+as commands and ends up in idle mode ("8 colours"), display off or sleep.
+
+Add a mutex shared by mdp5 (held around CTL_START, the frame kick) and the
+DSI host (held around the command DMA), track frames that were kicked but
+have not finished on the wire yet (CTL_START arms, the DSI CMD_MDP_DONE
+interrupt clears), wait for them before a DMA, drain a frame that is still
+in flight via the CMD_MDP_DONE completion, and let the lane shift out the
+tail of the last packet. Two bring-up counters are exposed as module
+parameters (dsi_dma_count, dsi_dma_tail_waits).
+---
+ drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c |  6 ++
+ drivers/gpu/drm/msm/disp/mdp5/mdp5_ctl.c  |  5 ++
+ drivers/gpu/drm/msm/dsi/dsi_host.c        | 76 +++++++++++++++++++----
+ drivers/gpu/drm/msm/msm_drv.c             | 10 +++
+ drivers/gpu/drm/msm/msm_drv.h             |  5 ++
+ 5 files changed, 90 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c b/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c
+index 8fa87e274..ef4b67ea3 100644
+--- a/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c
++++ b/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c
+@@ -1212,6 +1212,12 @@ static void mdp5_crtc_pp_done_irq(struct mdp_irq *irq, uint32_t irqstatus)
+ 								pp_done);
+ 
+ 	complete_all(&mdp5_crtc->pp_completion);
++
++	/*
++	 * The frame has left the pingpong, but the DSI lanes may still be
++	 * shifting it out: msm_cmd_mode_frame_armed is cleared by the DSI
++	 * CMD_MDP_DONE interrupt instead (as downstream mdp_busy does).
++	 */
+ }
+ 
+ static void mdp5_crtc_wait_for_pp_done(struct drm_crtc *crtc)
+diff --git a/drivers/gpu/drm/msm/disp/mdp5/mdp5_ctl.c b/drivers/gpu/drm/msm/disp/mdp5/mdp5_ctl.c
+index fc183fe37..e39375995 100644
+--- a/drivers/gpu/drm/msm/disp/mdp5/mdp5_ctl.c
++++ b/drivers/gpu/drm/msm/disp/mdp5/mdp5_ctl.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include <linux/string_choices.h>
++#include "msm_drv.h"
+ #include "mdp5_kms.h"
+ #include "mdp5_ctl.h"
+ 
+@@ -209,9 +210,13 @@ static void send_start_signal(struct mdp5_ctl *ctl)
+ {
+ 	unsigned long flags;
+ 
++	/* no frame kick-off while a DSI command DMA is in flight */
++	mutex_lock(&msm_cmd_mode_frame_lock);
++	atomic_set(&msm_cmd_mode_frame_armed, 1);
+ 	spin_lock_irqsave(&ctl->hw_lock, flags);
+ 	ctl_write(ctl, REG_MDP5_CTL_START(ctl->id), 1);
+ 	spin_unlock_irqrestore(&ctl->hw_lock, flags);
++	mutex_unlock(&msm_cmd_mode_frame_lock);
+ }
+ 
+ /**
+diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
+index 95e8c015e..4184530c7 100644
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -1357,7 +1357,7 @@ static void dsi_wait4cmd_mdp_idle(struct msm_dsi_host *msm_host)
+ {
+ 	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
+ 	u32 data;
+-	int ret;
++	int ret, i;
+ 
+ 	if (msm_host->mode_flags & MIPI_DSI_MODE_VIDEO)
+ 		return;
+@@ -1374,18 +1374,32 @@ static void dsi_wait4cmd_mdp_idle(struct msm_dsi_host *msm_host)
+ 	 * right after it the next frame cannot start before the next tearcheck
+ 	 * vsync, the widest window there is without a TE line.
+ 	 */
+-	data = dsi_read(msm_host, REG_DSI_STATUS0);
+-	if (!(data & DSI_STATUS0_CMD_MODE_MDP_BUSY))
+-		return;
+-
+-	/* the CMD_MDP_DONE interrupt is enabled with the command mode engine */
+-	reinit_completion(&msm_host->cmd_mdp_comp);
+-	ret = wait_for_completion_timeout(&msm_host->cmd_mdp_comp,
+-					  msecs_to_jiffies(60));
+-	if (!ret)
+-		pr_warn_ratelimited("%s: no cmd mode frame done\n", __func__);
++	/*
++	 * With msm_cmd_mode_frame_lock held mdp5 cannot kick a new frame;
++	 * drain the one that may already be armed/in flight (the CMD_MDP_DONE
++	 * interrupt is enabled with the command mode engine), then the DMA
++	 * runs on a quiet link. The lock is released after the DMA.
++	 */
++	for (i = 0; i < 4; i++) {
++		data = dsi_read(msm_host, REG_DSI_STATUS0);
++		if (!(data & DSI_STATUS0_CMD_MODE_MDP_BUSY))
++			return;
++		reinit_completion(&msm_host->cmd_mdp_comp);
++		ret = wait_for_completion_timeout(&msm_host->cmd_mdp_comp,
++						  msecs_to_jiffies(60));
++		if (!ret) {
++			pr_warn_ratelimited("%s: no cmd mode frame done\n", __func__);
++			return;
++		}
++	}
+ }
+ 
++/* bring-up counters: /sys/module/msm/parameters/dsi_dma_{count,tail_waits} */
++static atomic_t dsi_dma_count = ATOMIC_INIT(0);
++static atomic_t dsi_dma_tail_waits = ATOMIC_INIT(0);
++module_param_named(dsi_dma_count, dsi_dma_count.counter, int, 0444);
++module_param_named(dsi_dma_tail_waits, dsi_dma_tail_waits.counter, int, 0444);
++
+ static int dsi_cmd_dma_tx(struct msm_dsi_host *msm_host, int len)
+ {
+ 	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
+@@ -1402,7 +1416,40 @@ static int dsi_cmd_dma_tx(struct msm_dsi_host *msm_host, int len)
+ 	reinit_completion(&msm_host->dma_comp);
+ 
+ 	dsi_wait4video_eng_busy(msm_host);
++	mutex_lock(&msm_cmd_mode_frame_lock);
++	/*
++	 * A frame kicked before we took the lock may still be waiting for the
++	 * panel TE: the DSI shows no MDP activity yet, but the pixels would
++	 * start streaming in the middle of our DMA (DSI 6G v1.1 cannot block
++	 * a DMA within a frame). Wait for its pingpong-done first.
++	 */
++	if (!(msm_host->mode_flags & MIPI_DSI_MODE_VIDEO) &&
++	    atomic_read(&msm_cmd_mode_frame_armed)) {
++		if (!wait_event_timeout(msm_cmd_mode_frame_wq,
++					!atomic_read(&msm_cmd_mode_frame_armed),
++					msecs_to_jiffies(100))) {
++			pr_warn_ratelimited("%s: armed frame never completed\n", __func__);
++			atomic_set(&msm_cmd_mode_frame_armed, 0);
++		}
++	}
+ 	dsi_wait4cmd_mdp_idle(msm_host);
++	/* let the lane shift out the tail of the last frame packet */
++	if (!(msm_host->mode_flags & MIPI_DSI_MODE_VIDEO) &&
++	    msm_host->power_on && msm_host->enabled) {
++		int t;
++
++		for (t = 0; t < 200; t++) {
++			u32 st = dsi_read(msm_host, REG_DSI_STATUS0);
++
++			if (!(st & (DSI_STATUS0_DSI_BUSY | DSI_STATUS0_CMD_MODE_MDP_BUSY)))
++				break;
++			udelay(10);
++		}
++		if (t)
++			atomic_inc(&dsi_dma_tail_waits);
++		udelay(100);
++	}
++	atomic_inc(&dsi_dma_count);
+ 
+ 	triggered = msm_dsi_manager_cmd_xfer_trigger(
+ 						msm_host->id, dma_base, len);
+@@ -1417,6 +1464,7 @@ static int dsi_cmd_dma_tx(struct msm_dsi_host *msm_host, int len)
+ 	} else {
+ 		ret = len;
+ 	}
++	mutex_unlock(&msm_cmd_mode_frame_lock);
+ 
+ 	return ret;
+ }
+@@ -1664,8 +1712,12 @@ static irqreturn_t dsi_host_irq(int irq, void *ptr)
+ 	if (isr & DSI_IRQ_CMD_DMA_DONE)
+ 		complete(&msm_host->dma_comp);
+ 
+-	if (isr & DSI_IRQ_CMD_MDP_DONE)
++	if (isr & DSI_IRQ_CMD_MDP_DONE) {
+ 		complete(&msm_host->cmd_mdp_comp);
++		/* the kicked frame is fully on the wire: command DMAs may go */
++		atomic_set(&msm_cmd_mode_frame_armed, 0);
++		wake_up_all(&msm_cmd_mode_frame_wq);
++	}
+ 
+ 	return IRQ_HANDLED;
+ }
+diff --git a/drivers/gpu/drm/msm/msm_drv.c b/drivers/gpu/drm/msm/msm_drv.c
+index 86673c9b9..0a157bbb7 100644
+--- a/drivers/gpu/drm/msm/msm_drv.c
++++ b/drivers/gpu/drm/msm/msm_drv.c
+@@ -210,6 +210,16 @@ static void msm_deinit_vram(struct drm_device *ddev)
+ 			attrs);
+ }
+ 
++/*
++ * Serialises command-mode frame kick-off (mdp5 CTL_START) against DSI
++ * command DMA on DSI controllers without BLOCK_DMA_WITHIN_FRAME: a DCS
++ * command landing inside a frame breaks the packet boundary and the panel
++ * then parses pixel bytes as commands (idle mode, display off, ...).
++ */
++DEFINE_MUTEX(msm_cmd_mode_frame_lock);
++atomic_t msm_cmd_mode_frame_armed = ATOMIC_INIT(0);
++DECLARE_WAIT_QUEUE_HEAD(msm_cmd_mode_frame_wq);
++
+ static int msm_drm_init(struct device *dev, const struct drm_driver *drv)
+ {
+ 	struct msm_drm_private *priv = dev_get_drvdata(dev);
+diff --git a/drivers/gpu/drm/msm/msm_drv.h b/drivers/gpu/drm/msm/msm_drv.h
+index c8afb1ea6..93b575076 100644
+--- a/drivers/gpu/drm/msm/msm_drv.h
++++ b/drivers/gpu/drm/msm/msm_drv.h
+@@ -78,6 +78,11 @@ struct msm_drm_thread {
+ 	struct kthread_worker *worker;
+ };
+ 
++extern struct mutex msm_cmd_mode_frame_lock;
++/* a command-mode frame has been kicked (CTL_START) and its pingpong-done is pending */
++extern atomic_t msm_cmd_mode_frame_armed;
++extern wait_queue_head_t msm_cmd_mode_frame_wq;
++
+ struct msm_drm_private {
+ 
+ 	struct drm_device *dev;

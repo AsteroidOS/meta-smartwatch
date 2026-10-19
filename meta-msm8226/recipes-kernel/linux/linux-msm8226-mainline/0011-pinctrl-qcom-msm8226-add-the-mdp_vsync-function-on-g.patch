@@ -1,0 +1,50 @@
+From 2ac8b5d49befd1d5123e9f3078d90b77e9652b69 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:30:42 +0000
+Subject: [PATCH] pinctrl: qcom: msm8226: add the mdp_vsync function on gpio24
+
+Downstream msm8226 boards route the panel tearing-effect line to the MDP
+through gpio24 function 1 (qcom,platform-te-gpio). Name that function so
+boards can select it with pinctrl.
+---
+ drivers/pinctrl/qcom/pinctrl-msm8226.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/pinctrl/qcom/pinctrl-msm8226.c b/drivers/pinctrl/qcom/pinctrl-msm8226.c
+index f9a957347..773ea68ec 100644
+--- a/drivers/pinctrl/qcom/pinctrl-msm8226.c
++++ b/drivers/pinctrl/qcom/pinctrl-msm8226.c
+@@ -354,6 +354,7 @@ enum msm8226_functions {
+ 	msm_mux_blsp_uim5,
+ 	msm_mux_cam_mclk0,
+ 	msm_mux_cam_mclk1,
++	msm_mux_mdp_vsync,
+ 	msm_mux_cci_i2c0,
+ 	msm_mux_gp0_clk,
+ 	msm_mux_gp1_clk,
+@@ -443,6 +444,8 @@ static const char * const cci_i2c0_groups[] = { "gpio29", "gpio30" };
+ 
+ static const char * const cam_mclk0_groups[] = { "gpio26" };
+ static const char * const cam_mclk1_groups[] = { "gpio27" };
++/* panel TE input; downstream msm8226 muxes gpio24 to function 1 for it */
++static const char * const mdp_vsync_groups[] = { "gpio24" };
+ 
+ static const char * const gp0_clk_groups[] = { "gpio33" };
+ static const char * const gp1_clk_groups[] = { "gpio34" };
+@@ -480,6 +483,7 @@ static const struct pinfunction msm8226_functions[] = {
+ 	MSM_PIN_FUNCTION(blsp_uim5),
+ 	MSM_PIN_FUNCTION(cam_mclk0),
+ 	MSM_PIN_FUNCTION(cam_mclk1),
++	MSM_PIN_FUNCTION(mdp_vsync),
+ 	MSM_PIN_FUNCTION(cci_i2c0),
+ 	MSM_PIN_FUNCTION(gp0_clk),
+ 	MSM_PIN_FUNCTION(gp1_clk),
+@@ -513,7 +517,7 @@ static const struct msm_pingroup msm8226_groups[] = {
+ 	PINGROUP(21,  NA, NA, NA, NA, NA, NA, NA),
+ 	PINGROUP(22,  NA, NA, blsp_i2c6, NA, NA, NA, NA),
+ 	PINGROUP(23,  NA, NA, blsp_i2c6, NA, NA, NA, NA),
+-	PINGROUP(24,  NA, NA, NA, NA, NA, NA, NA),
++	PINGROUP(24,  mdp_vsync, NA, NA, NA, NA, NA, NA),
+ 	PINGROUP(25,  NA, NA, NA, NA, NA, NA, NA),
+ 	PINGROUP(26,  cam_mclk0, NA, NA, NA, NA, NA, NA),
+ 	PINGROUP(27,  cam_mclk1, NA, NA, NA, NA, NA, NA),

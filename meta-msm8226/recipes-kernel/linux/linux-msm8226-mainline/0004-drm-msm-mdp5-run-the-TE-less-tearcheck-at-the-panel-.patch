@@ -1,0 +1,74 @@
+From c92d48e6df8b9855d8525cbf28c3bd88089eab66 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Tue, 13 Oct 2026 17:30:00 +0200
+Subject: [PATCH] drm/msm/mdp5: run the TE-less tearcheck at the panel refresh
+ rate
+
+On msm8226 the panel TE line cannot be routed to the MDP (the pinctrl driver
+has no mdp_vsync function), so the pingpong tearcheck's internal vsync
+counter is the only frame trigger of a command-mode panel. Upstream programs
+it to half the refresh rate as a "stability fallback". For a 320x320
+single-lane panel (ASUS ZenWatch 2) that makes a frame take up to ~52 ms
+(35 ms waiting for the counter plus ~17 ms of transfer), longer than the
+50 ms pingpong-done wait: mdp5 gives up, pushes the next frame into a DSI
+controller still draining the previous one, the DSI FIFO overflows
+(dsi_err_worker: status=4) and the panel is left showing a truncated frame
+(black) until it is reset. fbcon never hit it, the compositor's animations
+hit it within seconds.
+
+Run the counter at the real refresh rate and give the pingpong-done wait
+100 ms. With this the ZenWatch 2 shows the AsteroidOS UI without a single
+DSI error.
+
+Upstream-Status: Pending
+Signed-off-by: Florent Revest <revestflo@gmail.com>
+---
+ drivers/gpu/drm/msm/disp/mdp5/mdp5_cmd_encoder.c | 16 ++++++++++------
+ drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c        |  3 ++-
+ 2 files changed, 12 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/mdp5/mdp5_cmd_encoder.c b/drivers/gpu/drm/msm/disp/mdp5/mdp5_cmd_encoder.c
+index e5662412d..2736b8e87 100644
+--- a/drivers/gpu/drm/msm/disp/mdp5/mdp5_cmd_encoder.c
++++ b/drivers/gpu/drm/msm/disp/mdp5/mdp5_cmd_encoder.c
+@@ -52,15 +52,19 @@ static int pingpong_tearcheck_setup(struct drm_encoder *encoder,
+ 	cfg |= MDP5_PP_SYNC_CONFIG_VSYNC_COUNT(vclks_line);
+ 
+ 	/*
+-	 * Tearcheck emits a blanking signal every vclks_line * vtotal * 2 ticks on
+-	 * the vsync_clk equating to roughly half the desired panel refresh rate.
+-	 * This is only necessary as stability fallback if interrupts from the
+-	 * panel arrive too late or not at all, but is currently used by default
+-	 * because these panel interrupts are not wired up yet.
++	 * Tearcheck emits a blanking signal every vclks_line * vtotal ticks on
++	 * the vsync_clk, i.e. at the panel refresh rate. Upstream uses twice
++	 * vtotal (half the refresh rate) as a stability fallback for when the
++	 * panel TE interrupt arrives late, but on panels whose TE is not wired
++	 * up at all (msm8226 has no mdp_vsync pin function) this counter is the
++	 * only frame trigger: at half rate a single-lane 320x320 frame takes up
++	 * to ~52 ms, longer than the 50 ms pingpong-done wait, after which the
++	 * next frame is pushed into a DSI still draining the previous one and
++	 * the DSI FIFO overflows (truncated frame, panel left black).
+ 	 */
+ 	mdp5_write(mdp5_kms, REG_MDP5_PP_SYNC_CONFIG_VSYNC(pp_id), cfg);
+ 	mdp5_write(mdp5_kms,
+-		REG_MDP5_PP_SYNC_CONFIG_HEIGHT(pp_id), (2 * mode->vtotal));
++		REG_MDP5_PP_SYNC_CONFIG_HEIGHT(pp_id), mode->vtotal);
+ 
+ 	mdp5_write(mdp5_kms,
+ 		REG_MDP5_PP_VSYNC_INIT_VAL(pp_id), mode->vdisplay);
+diff --git a/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c b/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c
+index 0f653e62b..8fa87e274 100644
+--- a/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c
++++ b/drivers/gpu/drm/msm/disp/mdp5/mdp5_crtc.c
+@@ -1221,8 +1221,9 @@ static void mdp5_crtc_wait_for_pp_done(struct drm_crtc *crtc)
+ 	struct mdp5_crtc_state *mdp5_cstate = to_mdp5_crtc_state(crtc->state);
+ 	int ret;
+ 
++	/* 100 ms: a TE-less single-lane cmd-mode frame can take ~35-50 ms */
+ 	ret = wait_for_completion_timeout(&mdp5_crtc->pp_completion,
+-						msecs_to_jiffies(50));
++						msecs_to_jiffies(100));
+ 	if (ret == 0)
+ 		dev_warn_ratelimited(dev->dev, "pp done time out, lm=%d\n",
+ 				     mdp5_cstate->pipeline.mixer->lm);
