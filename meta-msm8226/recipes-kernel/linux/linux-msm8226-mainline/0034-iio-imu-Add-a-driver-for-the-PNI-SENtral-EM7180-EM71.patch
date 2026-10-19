@@ -1,0 +1,1745 @@
+From 5c4306a18f035fe64fb7d4a2ef467db4e345af4a Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Sun, 18 Oct 2026 15:47:12 +0000
+Subject: [PATCH] iio: imu: Add a driver for the PNI SENtral (EM7180/EM7184)
+ sensor hub
+
+The SENtral is PNI's sensor fusion coprocessor, sold by EM Microelectronic
+as the EM7180/EM7184 and found in a number of Android Wear watches (ASUS
+ZenWatch 2 and others) in front of the accelerometer, gyroscope and
+magnetometer. The hub has no ROM firmware worth speaking of: the host
+uploads a firmware image over I2C at every power-up, then talks to the
+fusion engine through a parameter I/O window and reads sensor samples,
+timestamps and meta events from a FIFO.
+
+Expose the three physical sensors as IIO accel/magn/anglvel channels with
+raw reads (the sensor is switched on for a few seconds on demand) and a
+kfifo buffer fed from the hub FIFO, the step counter as an IIO_STEPS
+channel and the wrist tilt / significant motion wake-up gestures as input
+events (MSC_GESTURE plus KEY_WAKEUP for the tilt). The firmware is kept
+alive with a small watchdog that re-uploads it on a fatal error, and the
+host tells the hub when it suspends so only the gestures wake it up.
+
+Protocol and register map follow the Apache-2.0 sentral-iio reference
+driver that PNI shipped in the Android kernels.
+
+The hub and its companion sensors take vdd/vddio supplies: on the
+ZenWatch 2 the sensors sit on an LDO the bootloader leaves off, and the
+firmware then fails to initialize with "no device" for the accelerometer.
+The firmware also lists sensors the board does not have (the ZenWatch 2
+has no magnetometer); those show up as "not present" in the sensor status
+bank and never acknowledge a configuration write, so the matching IIO
+channels are only registered when the sensor is there.
+
+The hub keeps a second, wake-up FIFO stream in the same buffer: wake-up
+variants of the sensors (id + 32) with their own timestamp (0xf9/0xfa) and
+meta (0xfb) records, plus 0xff padding. Those show up at least after a
+suspend; parse them like their normal counterparts instead of treating the
+rest of the FIFO as corrupt.
+
+The gesture sensors have no IIO user, so the per-sensor sync that restores
+userspace's choices after a (re)start used to switch them off again right
+after they were enabled. They are now "wanted" as long as the gestures
+module parameter is set, and run at the rate the hub advertises as their
+maximum: the algorithms sample at the configured rate, and the firmware
+leaves a sensor off below a few hertz.
+---
+ .../bindings/iio/imu/pni,em7184.yaml          |   67 +
+ drivers/iio/imu/Kconfig                       |   14 +
+ drivers/iio/imu/Makefile                      |    1 +
+ drivers/iio/imu/pni_sentral.c                 | 1575 +++++++++++++++++
+ 4 files changed, 1657 insertions(+)
+ create mode 100644 Documentation/devicetree/bindings/iio/imu/pni,em7184.yaml
+ create mode 100644 drivers/iio/imu/pni_sentral.c
+
+diff --git a/Documentation/devicetree/bindings/iio/imu/pni,em7184.yaml b/Documentation/devicetree/bindings/iio/imu/pni,em7184.yaml
+new file mode 100644
+index 000000000..f1e1b2af5
+--- /dev/null
++++ b/Documentation/devicetree/bindings/iio/imu/pni,em7184.yaml
+@@ -0,0 +1,67 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/iio/imu/pni,em7184.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: PNI SENtral sensor hub (EM Microelectronic EM7180 / EM7184)
++
++maintainers:
++  - Florent Revest <revestflo@gmail.com>
++
++description:
++  The SENtral is a sensor fusion coprocessor driving an accelerometer, a
++  gyroscope and a magnetometer. Its firmware is uploaded by the host over
++  I2C at every start-up. Samples and events are read from a FIFO once the
++  hub raises its interrupt line.
++
++properties:
++  compatible:
++    enum:
++      - pni,em7180
++      - pni,em7184
++
++  reg:
++    maxItems: 1
++
++  interrupts:
++    maxItems: 1
++    description: Host interrupt, asserted high while the FIFO has data.
++
++  firmware-name:
++    maxItems: 1
++    description: Firmware image to upload, defaults to em7184.fw.
++
++  vdd-supply:
++    description: Supply of the hub and its companion sensors.
++
++  vddio-supply:
++    description: I/O supply of the hub and its companion sensors.
++
++  wakeup-source: true
++
++required:
++  - compatible
++  - reg
++  - interrupts
++
++additionalProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/interrupt-controller/irq.h>
++
++    i2c {
++        #address-cells = <1>;
++        #size-cells = <0>;
++
++        sensor-hub@28 {
++            compatible = "pni,em7184";
++            reg = <0x28>;
++            interrupts-extended = <&tlmm 111 IRQ_TYPE_EDGE_RISING>;
++            vdd-supply = <&pm8226_l19>;
++            vddio-supply = <&pm8226_lvs1>;
++            firmware-name = "em7184.fw";
++            wakeup-source;
++        };
++    };
+diff --git a/drivers/iio/imu/Kconfig b/drivers/iio/imu/Kconfig
+index 15612f0f1..2f3b0bee3 100644
+--- a/drivers/iio/imu/Kconfig
++++ b/drivers/iio/imu/Kconfig
+@@ -108,6 +108,20 @@ config KMX61
+ 	  To compile this driver as module, choose M here: the module will
+ 	  be called kmx61.
+ 
++config PNI_SENTRAL
++	tristate "PNI SENtral (EM7180/EM7184) sensor hub"
++	depends on I2C && INPUT
++	select IIO_BUFFER
++	select IIO_KFIFO_BUF
++	help
++	  Say yes here to build support for the PNI SENtral sensor fusion
++	  hub as found in EM Microelectronic's EM7180 and EM7184. The hub
++	  drives an accelerometer, a gyroscope and a magnetometer and needs
++	  its firmware (em7184.fw) uploaded at every start.
++
++	  This driver can also be built as a module. If so, the module
++	  will be called pni_sentral.
++
+ source "drivers/iio/imu/inv_icm42600/Kconfig"
+ source "drivers/iio/imu/inv_mpu6050/Kconfig"
+ 
+diff --git a/drivers/iio/imu/Makefile b/drivers/iio/imu/Makefile
+index e901aea49..87ed036eb 100644
+--- a/drivers/iio/imu/Makefile
++++ b/drivers/iio/imu/Makefile
+@@ -24,6 +24,7 @@ obj-$(CONFIG_FXOS8700) += fxos8700_core.o
+ obj-$(CONFIG_FXOS8700_I2C) += fxos8700_i2c.o
+ obj-$(CONFIG_FXOS8700_SPI) += fxos8700_spi.o
+ 
++obj-$(CONFIG_PNI_SENTRAL) += pni_sentral.o
+ obj-y += inv_icm42600/
+ obj-y += inv_mpu6050/
+ 
+diff --git a/drivers/iio/imu/pni_sentral.c b/drivers/iio/imu/pni_sentral.c
+new file mode 100644
+index 000000000..179f97bf1
+--- /dev/null
++++ b/drivers/iio/imu/pni_sentral.c
+@@ -0,0 +1,1575 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * PNI SENtral sensor hub (EM Microelectronic EM7180 / EM7184)
++ *
++ * The SENtral is a sensor fusion coprocessor sitting between the host and
++ * an accelerometer, a gyroscope and a magnetometer. Its firmware lives in
++ * host RAM and is uploaded over I2C at every power-up. Once running, the
++ * hub streams events (sensor samples, timestamps and meta events) through
++ * a FIFO mapped at register 0x00 and configures sensors through a small
++ * parameter I/O window.
++ *
++ * This driver exposes the three physical sensors as IIO channels (raw and
++ * buffered), the step counter as an IIO_STEPS channel, and the wrist tilt
++ * and significant motion wake-up gestures as input events.
++ *
++ * Register map and protocol taken from the Apache-2.0 licensed sentral-iio
++ * reference driver shipped in PNI/ASUS Android kernels (EM7184, 2015).
++ */
++
++#include <linux/bitfield.h>
++#include <linux/bitops.h>
++#include <linux/completion.h>
++#include <linux/delay.h>
++#include <linux/firmware.h>
++#include <linux/i2c.h>
++#include <linux/input.h>
++#include <linux/interrupt.h>
++#include <linux/jiffies.h>
++#include <linux/math64.h>
++#include <linux/module.h>
++#include <linux/mod_devicetable.h>
++#include <linux/mutex.h>
++#include <linux/pm.h>
++#include <linux/property.h>
++#include <linux/regulator/consumer.h>
++#include <linux/sizes.h>
++#include <linux/slab.h>
++#include <linux/unaligned.h>
++#include <linux/units.h>
++#include <linux/workqueue.h>
++
++#include <linux/iio/iio.h>
++#include <linux/iio/buffer.h>
++#include <linux/iio/kfifo_buf.h>
++
++/* Registers */
++#define SENTRAL_REG_FIFO		0x00	/* FIFO window, 0x00..0x31 */
++#define SENTRAL_REG_FIFO_FLUSH		0x32
++#define SENTRAL_REG_CHIP_CONTROL	0x34
++#define SENTRAL_CHIP_CONTROL_CPU_RUN	BIT(0)
++#define SENTRAL_CHIP_CONTROL_UPLOAD	BIT(1)
++#define SENTRAL_REG_HOST_STATUS		0x35
++#define SENTRAL_REG_INT_STATUS		0x36
++#define SENTRAL_REG_CHIP_STATUS		0x37
++#define SENTRAL_REG_FIFO_BYTES		0x38	/* u16 LE */
++#define SENTRAL_REG_PARAM_ACK		0x3a
++#define SENTRAL_REG_PARAM_SAVE		0x3b	/* 16 bytes, read side */
++#define SENTRAL_REG_WAKE_SRC		0x4d
++#define SENTRAL_WAKE_SRC_WRIST_TILT	GENMASK(1, 0)
++#define SENTRAL_WAKE_SRC_SIG_MOTION	GENMASK(3, 2)
++#define SENTRAL_REG_ERROR		0x50
++#define SENTRAL_REG_PARAM_PAGE		0x54
++#define SENTRAL_REG_HOST_CONTROL	0x55
++#define SENTRAL_HOST_CONTROL_AP_SUSPENDED BIT(5)
++#define SENTRAL_REG_PARAM_LOAD		0x5c	/* 8 bytes, write side */
++#define SENTRAL_REG_PARAM_REQ		0x64
++#define SENTRAL_PARAM_REQ_WRITE		BIT(7)
++#define SENTRAL_REG_ROM_VERSION		0x70	/* u16 LE */
++#define SENTRAL_REG_PRODUCT_ID		0x90
++#define SENTRAL_REG_REV_ID		0x91
++#define SENTRAL_REG_UPLOAD_DATA		0x96
++#define SENTRAL_REG_CRC_HOST		0x97	/* u32 LE */
++#define SENTRAL_REG_RESET_REQ		0x9b
++
++/* Error register values that mean the firmware is gone */
++#define SENTRAL_ERR_MATH		0x30
++#define SENTRAL_ERR_MEM			0x40
++#define SENTRAL_ERR_STACK_OVERFLOW	0x27
++
++/* Parameter pages */
++#define SENTRAL_PAGE_SYSTEM		1
++#define SENTRAL_PAGE_SENSORS		3
++#define SENTRAL_PARAM_META_EVENT_CTRL	1	/* system page */
++#define SENTRAL_PARAM_FIFO_CTRL		2	/* system page */
++#define SENTRAL_PARAM_SENSOR_STATUS	3	/* system page: ids 1-16 */
++#define SENTRAL_PARAM_SENSOR_CONFIG	31	/* sensors page: id + 31 */
++#define SENTRAL_PARAM_READ_MAX		16
++#define SENTRAL_PARAM_WRITE_MAX		8
++#define SENTRAL_PARAM_ACK_RETRIES	20
++
++/* Sensor status byte (system page parameter 3) */
++#define SENTRAL_SENSOR_STATUS_POWER_MODE	GENMASK(7, 5)
++
++/* FIFO sensor / event ids */
++#define SST_ACCEL			1
++#define SST_MAGN			2
++#define SST_ORIENTATION			3
++#define SST_GYRO			4
++#define SST_LIGHT			5
++#define SST_PRESSURE			6
++#define SST_TEMPERATURE			7
++#define SST_PROXIMITY			8
++#define SST_GRAVITY			9
++#define SST_LINEAR_ACCEL		10
++#define SST_ROTATION_VECTOR		11
++#define SST_HUMIDITY			12
++#define SST_AMBIENT_TEMP		13
++#define SST_MAGN_UNCAL			14
++#define SST_GAME_ROTATION_VECTOR	15
++#define SST_GYRO_UNCAL			16
++#define SST_SIGNIFICANT_MOTION		17
++#define SST_STEP_DETECTOR		18
++#define SST_STEP_COUNTER		19
++#define SST_GEOMAG_ROTATION_VECTOR	20
++#define SST_HEART_RATE			21
++#define SST_TILT_DETECTOR		22
++#define SST_WAKE_GESTURE		23
++#define SST_GLANCE_GESTURE		24
++#define SST_PICK_UP_GESTURE		25
++#define SST_WRIST_TILT_GESTURE		26
++#define SST_SLEEP			28
++#define SST_COACH			29
++#define SST_INACTIVITY_ALARM		30
++#define SST_ACTIVITY			31
++#define SST_MAX				32
++/*
++ * Wake-up variants of the sensors above (id + SST_WAKE_OFFSET) go through
++ * the hub's wake-up FIFO, together with their own timestamp and meta
++ * events, and may wake the host when it sleeps.
++ */
++#define SST_WAKE_OFFSET			32
++#define SST_DEBUG			0xf5
++#define SST_WAKE_TIMESTAMP_LSW		0xf9
++#define SST_WAKE_TIMESTAMP_MSW		0xfa
++#define SST_WAKE_META_EVENT		0xfb
++#define SST_TIMESTAMP_LSW		0xfc
++#define SST_TIMESTAMP_MSW		0xfd
++#define SST_META_EVENT			0xfe
++#define SST_PADDING			0xff
++
++/* Meta events */
++#define SENTRAL_META_FLUSH_COMPLETE	1
++#define SENTRAL_META_SAMPLE_RATE_CHANGED 2
++#define SENTRAL_META_ERROR		4
++#define SENTRAL_META_SENSOR_ERROR	11
++#define SENTRAL_META_FIFO_OVERFLOW	12
++#define SENTRAL_META_FIFO_WATERMARK	14
++#define SENTRAL_META_INITIALIZED	16
++
++#define SENTRAL_FW_SIGNATURE		0x652a
++#define SENTRAL_FW_UPLOAD_CHUNK		32	/* bytes per I2C write */
++#define SENTRAL_FIFO_BUF_SIZE		SZ_16K
++#define SENTRAL_FIFO_READ_CHUNK		128
++#define SENTRAL_FIFO_WATERMARK_MARGIN	500
++#define SENTRAL_INIT_TIMEOUT_MS		3000
++#define SENTRAL_SAMPLE_TIMEOUT_MS	1000
++#define SENTRAL_ONDEMAND_IDLE_MS	3000
++#define SENTRAL_WATCHDOG_MS		2000
++#define SENTRAL_DEFAULT_RATE_HZ		25
++
++/* Gesture codes reported through EV_MSC/MSC_GESTURE */
++#define SENTRAL_GESTURE_WRIST_TILT	1
++#define SENTRAL_GESTURE_SIG_MOTION	2
++
++struct sentral_fw_header {
++	__le16 signature;
++	__le16 flags;
++	__le32 text_crc;
++	__le32 reserved1;
++	__le16 text_length;
++	__le16 reserved2;
++} __packed;
++
++struct sentral_sensor_config {
++	__le16 sample_rate;
++	__le16 max_report_latency;
++	__le16 change_sensitivity;
++	__le16 dynamic_range;
++} __packed;
++
++struct sentral_sensor_info {
++	u8 sensor_type;
++	u8 driver_id;
++	u8 driver_version;
++	u8 power;
++	__le16 max_range;
++	__le16 resolution;
++	__le16 max_rate;
++	__le16 fifo_reserved;
++	__le16 fifo_max;
++	u8 event_size;
++	u8 reserved;
++} __packed;
++
++struct sentral_fifo_control {
++	__le16 watermark;
++	__le16 size;
++	__le32 reserved;
++} __packed;
++
++enum sentral_scan {
++	SENTRAL_SCAN_ACCEL_X,
++	SENTRAL_SCAN_ACCEL_Y,
++	SENTRAL_SCAN_ACCEL_Z,
++	SENTRAL_SCAN_MAGN_X,
++	SENTRAL_SCAN_MAGN_Y,
++	SENTRAL_SCAN_MAGN_Z,
++	SENTRAL_SCAN_GYRO_X,
++	SENTRAL_SCAN_GYRO_Y,
++	SENTRAL_SCAN_GYRO_Z,
++	SENTRAL_SCAN_TIMESTAMP,
++};
++
++struct sentral_scan_data {
++	s16 vec[9];
++	aligned_s64 timestamp;
++};
++
++struct sentral {
++	struct i2c_client *client;
++	struct iio_dev *indio_dev;
++	struct input_dev *input;
++	const char *fw_name;
++	int irq;
++
++	/* Serialises register sequences (parameter I/O, FIFO reads, upload) */
++	struct mutex io_lock;
++	/* Protects the state below */
++	struct mutex lock;
++
++	bool running;
++	bool initialized;
++	bool has_magn;
++	u32 fw_crc;
++	u8 product_id;
++	u8 rev_id;
++	u8 wake_src_prev;
++	u32 stime;			/* hub timestamp of the current FIFO block */
++
++	/* per hub sensor id */
++	unsigned long enabled;		/* a non-zero rate is programmed */
++	unsigned long buffer_users;	/* kept on for the IIO buffer */
++	unsigned long steps_user;	/* step counter enabled through IIO */
++	unsigned long ondemand;		/* turned on by a raw read */
++	unsigned long ondemand_deadline[SST_MAX];
++	u16 rate[SST_MAX];
++	u16 max_rate[SST_MAX];
++	u16 max_range[SST_MAX];
++	u16 range[SST_MAX];		/* dynamic range requested from the hub */
++	struct completion sample_done[SST_MAX];
++	s16 latest[SST_MAX][3];
++	u8 accuracy[SST_MAX];
++
++	u64 steps_base;
++	u16 steps_prev;
++	u64 steps_total;
++
++	u8 *fifo_buf;
++	s16 vec[SENTRAL_SCAN_TIMESTAMP];	/* latest sample per scan index */
++	struct sentral_scan_data scan;
++	unsigned long scan_masks[2];
++
++	struct delayed_work idle_work;
++	struct delayed_work watchdog_work;
++	struct work_struct reset_work;
++};
++
++static bool sentral_gestures = true;
++
++static const char * const sentral_supplies[] = { "vdd", "vddio" };
++module_param_named(gestures, sentral_gestures, bool, 0444);
++MODULE_PARM_DESC(gestures,
++		 "Enable the wrist tilt and significant motion wake-up gestures (default: Y)");
++
++/* ------------------------------------------------------------------------- */
++/* I2C access                                                                */
++
++static int sentral_read(struct sentral *st, u8 reg, void *buf, size_t len)
++{
++	struct i2c_msg msgs[] = {
++		{
++			.addr = st->client->addr,
++			.len = 1,
++			.buf = &reg,
++		}, {
++			.addr = st->client->addr,
++			.flags = I2C_M_RD,
++			.len = len,
++			.buf = buf,
++		},
++	};
++	int ret;
++
++	ret = i2c_transfer(st->client->adapter, msgs, ARRAY_SIZE(msgs));
++	if (ret < 0)
++		return ret;
++	if (ret != ARRAY_SIZE(msgs))
++		return -EIO;
++	return 0;
++}
++
++static int sentral_write(struct sentral *st, u8 reg, const void *buf, size_t len)
++{
++	u8 tmp[1 + SENTRAL_FW_UPLOAD_CHUNK];
++	int ret;
++
++	if (len > SENTRAL_FW_UPLOAD_CHUNK)
++		return -EINVAL;
++
++	tmp[0] = reg;
++	memcpy(&tmp[1], buf, len);
++	ret = i2c_master_send(st->client, tmp, len + 1);
++	if (ret < 0)
++		return ret;
++	if (ret != len + 1)
++		return -EIO;
++	return 0;
++}
++
++static int sentral_read_byte(struct sentral *st, u8 reg)
++{
++	return i2c_smbus_read_byte_data(st->client, reg);
++}
++
++static int sentral_write_byte(struct sentral *st, u8 reg, u8 val)
++{
++	return i2c_smbus_write_byte_data(st->client, reg, val);
++}
++
++static int sentral_update_byte(struct sentral *st, u8 reg, u8 mask, u8 val)
++{
++	int ret;
++
++	ret = sentral_read_byte(st, reg);
++	if (ret < 0)
++		return ret;
++	if (((u8)ret & mask) == val)
++		return 0;
++	return sentral_write_byte(st, reg, ((u8)ret & ~mask) | val);
++}
++
++/* ------------------------------------------------------------------------- */
++/* Parameter I/O                                                             */
++
++static int sentral_param_wait_ack(struct sentral *st, u8 expected)
++{
++	int i, ret;
++
++	for (i = 0; i < SENTRAL_PARAM_ACK_RETRIES; i++) {
++		usleep_range(8000, 10000);
++		ret = sentral_read_byte(st, SENTRAL_REG_PARAM_ACK);
++		if (ret < 0)
++			return ret;
++		if (ret == expected)
++			return 0;
++	}
++	return -ETIMEDOUT;
++}
++
++static void sentral_param_finish(struct sentral *st)
++{
++	sentral_write_byte(st, SENTRAL_REG_PARAM_PAGE, 0);
++	sentral_write_byte(st, SENTRAL_REG_PARAM_REQ, 0);
++}
++
++static int sentral_param_read(struct sentral *st, u8 page, u8 param,
++			      void *buf, size_t len)
++{
++	int ret;
++
++	if (len > SENTRAL_PARAM_READ_MAX)
++		return -EINVAL;
++	if (len < SENTRAL_PARAM_READ_MAX)
++		page = (len << 4) | (page & 0x0f);
++
++	mutex_lock(&st->io_lock);
++	ret = sentral_write_byte(st, SENTRAL_REG_PARAM_PAGE, page);
++	if (ret)
++		goto out;
++	ret = sentral_write_byte(st, SENTRAL_REG_PARAM_REQ, param);
++	if (ret)
++		goto out;
++	ret = sentral_param_wait_ack(st, param);
++	if (ret)
++		goto out;
++	ret = sentral_read(st, SENTRAL_REG_PARAM_SAVE, buf, len);
++out:
++	sentral_param_finish(st);
++	mutex_unlock(&st->io_lock);
++	if (ret)
++		dev_err(&st->client->dev, "parameter %u/%u read failed: %d\n",
++			page & 0x0f, param, ret);
++	return ret;
++}
++
++static int sentral_param_write(struct sentral *st, u8 page, u8 param,
++			       const void *buf, size_t len)
++{
++	int ret;
++
++	if (len > SENTRAL_PARAM_WRITE_MAX)
++		return -EINVAL;
++	if (len < SENTRAL_PARAM_WRITE_MAX)
++		page = (len << 4) | (page & 0x0f);
++
++	mutex_lock(&st->io_lock);
++	ret = sentral_write_byte(st, SENTRAL_REG_PARAM_PAGE, page);
++	if (ret)
++		goto out;
++	ret = sentral_write(st, SENTRAL_REG_PARAM_LOAD, buf, len);
++	if (ret)
++		goto out;
++	param |= SENTRAL_PARAM_REQ_WRITE;
++	ret = sentral_write_byte(st, SENTRAL_REG_PARAM_REQ, param);
++	if (ret)
++		goto out;
++	ret = sentral_param_wait_ack(st, param);
++out:
++	sentral_param_finish(st);
++	mutex_unlock(&st->io_lock);
++	if (ret)
++		dev_err(&st->client->dev, "parameter %u/%u write failed: %d\n",
++			page & 0x0f, param & ~(u8)SENTRAL_PARAM_REQ_WRITE, ret);
++	return ret;
++}
++
++/* ------------------------------------------------------------------------- */
++/* Sensor configuration                                                      */
++
++/* Must be called with st->lock held */
++static int sentral_set_rate(struct sentral *st, unsigned int id, u16 rate_hz)
++{
++	struct sentral_sensor_config cfg = {
++		.dynamic_range = cpu_to_le16(st->range[id]),
++	};
++	int ret;
++
++	if (id == 0 || id >= SST_MAX)
++		return -EINVAL;
++
++	if (rate_hz && st->max_rate[id] && rate_hz > st->max_rate[id])
++		rate_hz = st->max_rate[id];
++	cfg.sample_rate = cpu_to_le16(rate_hz);
++
++	if (!st->running)
++		return -ENODEV;
++
++	ret = sentral_param_write(st, SENTRAL_PAGE_SENSORS,
++				  SENTRAL_PARAM_SENSOR_CONFIG + id, &cfg, sizeof(cfg));
++	if (ret)
++		return ret;
++
++	if (rate_hz) {
++		st->rate[id] = rate_hz;
++		set_bit(id, &st->enabled);
++	} else {
++		clear_bit(id, &st->enabled);
++	}
++	return 0;
++}
++
++/* The gesture sensors stay on for the input device, not for an IIO user */
++static bool sentral_is_gesture(unsigned int id)
++{
++	return sentral_gestures && (id == SST_WRIST_TILT_GESTURE ||
++				    id == SST_SIGNIFICANT_MOTION);
++}
++
++/* Re-evaluate whether a sensor has any user left; st->lock held */
++static int sentral_sync_sensor(struct sentral *st, unsigned int id)
++{
++	bool wanted = sentral_is_gesture(id) ||
++		      test_bit(id, &st->buffer_users) ||
++		      test_bit(id, &st->steps_user) ||
++		      test_bit(id, &st->ondemand);
++
++	if (wanted && !test_bit(id, &st->enabled))
++		return sentral_set_rate(st, id, st->rate[id] ?: SENTRAL_DEFAULT_RATE_HZ);
++	if (!wanted && test_bit(id, &st->enabled))
++		return sentral_set_rate(st, id, 0);
++	return 0;
++}
++
++static void sentral_idle_work(struct work_struct *work)
++{
++	struct sentral *st = container_of(to_delayed_work(work), struct sentral,
++					  idle_work);
++	unsigned long now = jiffies, next = 0;
++	unsigned int id;
++
++	mutex_lock(&st->lock);
++	for_each_set_bit(id, &st->ondemand, SST_MAX) {
++		if (time_after_eq(now, st->ondemand_deadline[id])) {
++			clear_bit(id, &st->ondemand);
++			sentral_sync_sensor(st, id);
++		} else if (!next || time_before(st->ondemand_deadline[id], next)) {
++			next = st->ondemand_deadline[id];
++		}
++	}
++	mutex_unlock(&st->lock);
++
++	if (next)
++		schedule_delayed_work(&st->idle_work, next - now);
++}
++
++/* ------------------------------------------------------------------------- */
++/* FIFO                                                                      */
++
++static int sentral_scan_index(unsigned int id)
++{
++	switch (id) {
++	case SST_ACCEL:
++		return SENTRAL_SCAN_ACCEL_X;
++	case SST_MAGN:
++		return SENTRAL_SCAN_MAGN_X;
++	case SST_GYRO:
++		return SENTRAL_SCAN_GYRO_X;
++	default:
++		return -1;
++	}
++}
++
++static void sentral_report_gesture(struct sentral *st, unsigned int code)
++{
++	if (!st->input)
++		return;
++
++	pm_wakeup_event(&st->client->dev, 250);
++	input_event(st->input, EV_MSC, MSC_GESTURE, code);
++	if (code == SENTRAL_GESTURE_WRIST_TILT) {
++		input_report_key(st->input, KEY_WAKEUP, 1);
++		input_sync(st->input);
++		input_report_key(st->input, KEY_WAKEUP, 0);
++	}
++	input_sync(st->input);
++}
++
++/*
++ * The buffer always carries every vector the hub has (the only available
++ * scan mask), packed in scan index order.
++ */
++static void sentral_push_scan(struct sentral *st)
++{
++	struct iio_dev *indio_dev = st->indio_dev;
++	unsigned int si, n = 0;
++
++	for_each_set_bit(si, indio_dev->active_scan_mask, SENTRAL_SCAN_TIMESTAMP)
++		st->scan.vec[n++] = st->vec[si];
++	iio_push_to_buffers_with_timestamp(indio_dev, &st->scan,
++					   iio_get_time_ns(indio_dev));
++}
++
++static void sentral_handle_vector(struct sentral *st, unsigned int id,
++				  const u8 *data)
++{
++	int scan = sentral_scan_index(id);
++	int i;
++
++	for (i = 0; i < 3; i++)
++		st->latest[id][i] = get_unaligned_le16(data + 2 * i);
++	st->accuracy[id] = data[6];
++	complete_all(&st->sample_done[id]);
++
++	if (scan < 0 || !test_bit(id, &st->buffer_users))
++		return;
++
++	memcpy(&st->vec[scan], st->latest[id], sizeof(st->latest[id]));
++	sentral_push_scan(st);
++}
++
++static void sentral_handle_steps(struct sentral *st, const u8 *data)
++{
++	u16 cur = get_unaligned_le16(data);
++
++	if (st->steps_prev > cur)
++		st->steps_base += BIT(16);
++	st->steps_prev = cur;
++	st->steps_total = st->steps_base + cur;
++	complete_all(&st->sample_done[SST_STEP_COUNTER]);
++}
++
++static void sentral_handle_meta(struct sentral *st, const u8 *data)
++{
++	struct device *dev = &st->client->dev;
++
++	switch (data[0]) {
++	case SENTRAL_META_INITIALIZED:
++		dev_dbg(dev, "firmware initialized (RAM version %u.%u)\n",
++			data[2], data[1]);
++		st->initialized = true;
++		complete_all(&st->sample_done[0]);
++		break;
++	case SENTRAL_META_ERROR:
++		dev_warn(dev, "firmware error event %#x %#x\n", data[1], data[2]);
++		break;
++	case SENTRAL_META_SENSOR_ERROR:
++		dev_warn(dev, "sensor %u error %#x\n", data[1], data[2]);
++		break;
++	case SENTRAL_META_FIFO_OVERFLOW:
++		dev_warn_ratelimited(dev, "FIFO overflow\n");
++		break;
++	default:
++		dev_dbg(dev, "meta event %u (%#x %#x)\n", data[0], data[1], data[2]);
++		break;
++	}
++}
++
++/*
++ * Returns the payload size of a FIFO event, or -EINVAL for an id the
++ * firmware never emits (which means the stream is corrupt).
++ */
++static int sentral_event_size(unsigned int id)
++{
++	if (id > SST_WAKE_OFFSET && id < 2 * SST_WAKE_OFFSET)
++		id -= SST_WAKE_OFFSET;
++
++	switch (id) {
++	case 0:
++	case SST_PADDING:
++	case SST_STEP_DETECTOR:
++	case SST_TILT_DETECTOR:
++	case SST_WAKE_GESTURE:
++	case SST_GLANCE_GESTURE:
++	case SST_PICK_UP_GESTURE:
++	case SST_INACTIVITY_ALARM:
++	case SST_SIGNIFICANT_MOTION:
++	case SST_WRIST_TILT_GESTURE:
++		return 0;
++	case SST_HEART_RATE:
++	case SST_SLEEP:
++		return 1;
++	case SST_LIGHT:
++	case SST_PROXIMITY:
++	case SST_HUMIDITY:
++	case SST_TEMPERATURE:
++	case SST_AMBIENT_TEMP:
++	case SST_ACTIVITY:
++	case SST_STEP_COUNTER:
++	case SST_TIMESTAMP_LSW:
++	case SST_TIMESTAMP_MSW:
++	case SST_WAKE_TIMESTAMP_LSW:
++	case SST_WAKE_TIMESTAMP_MSW:
++		return 2;
++	case SST_PRESSURE:
++	case SST_COACH:
++	case SST_META_EVENT:
++	case SST_WAKE_META_EVENT:
++		return 3;
++	case SST_ACCEL:
++	case SST_MAGN:
++	case SST_ORIENTATION:
++	case SST_GYRO:
++	case SST_GRAVITY:
++	case SST_LINEAR_ACCEL:
++		return 7;
++	case SST_ROTATION_VECTOR:
++	case SST_GAME_ROTATION_VECTOR:
++	case SST_GEOMAG_ROTATION_VECTOR:
++		return 10;
++	case SST_MAGN_UNCAL:
++	case SST_GYRO_UNCAL:
++	case SST_DEBUG:
++		return 13;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int sentral_fifo_parse(struct sentral *st, const u8 *buf, size_t len)
++{
++	while (len) {
++		unsigned int id = *buf++;
++		bool wake = false;
++		int size;
++
++		len--;
++		size = sentral_event_size(id);
++		if (id > SST_WAKE_OFFSET && id < 2 * SST_WAKE_OFFSET) {
++			id -= SST_WAKE_OFFSET;
++			wake = true;
++		}
++		if (size < 0) {
++			dev_err_ratelimited(&st->client->dev,
++					    "unknown FIFO event %#x, dropping %zu bytes\n",
++					    id, len);
++			return -EINVAL;
++		}
++		if (size > len) {
++			dev_warn_ratelimited(&st->client->dev,
++					     "truncated FIFO event %#x\n", id);
++			return -EINVAL;
++		}
++
++		switch (id) {
++		case SST_TIMESTAMP_LSW:
++			st->stime = (st->stime & 0xffff0000) | get_unaligned_le16(buf);
++			break;
++		case SST_TIMESTAMP_MSW:
++			st->stime = (u32)get_unaligned_le16(buf) << 16;
++			break;
++		case SST_WAKE_TIMESTAMP_LSW:
++		case SST_WAKE_TIMESTAMP_MSW:
++		case SST_PADDING:
++			/* The wake-up FIFO's own clock is not used for anything */
++			break;
++		case SST_SIGNIFICANT_MOTION:
++		case SST_WRIST_TILT_GESTURE:
++			/*
++			 * Gestures are reported from the wake-up source register
++			 * instead (see sentral_check_wake_src()), which also
++			 * counts them while the host sleeps.
++			 */
++			dev_dbg(&st->client->dev, "gesture %u in the %sFIFO\n", id,
++				wake ? "wake-up " : "");
++			break;
++		case SST_ACCEL:
++		case SST_MAGN:
++		case SST_GYRO:
++		case SST_ORIENTATION:
++		case SST_GRAVITY:
++		case SST_LINEAR_ACCEL:
++			sentral_handle_vector(st, id, buf);
++			break;
++		case SST_STEP_COUNTER:
++			sentral_handle_steps(st, buf);
++			break;
++		case SST_META_EVENT:
++		case SST_WAKE_META_EVENT:
++			sentral_handle_meta(st, buf);
++			break;
++		default:
++			break;
++		}
++
++		buf += size;
++		len -= size;
++	}
++	return 0;
++}
++
++static int sentral_fifo_read(struct sentral *st)
++{
++	size_t total, off;
++	__le16 avail;
++	int ret;
++
++	mutex_lock(&st->io_lock);
++	ret = sentral_read(st, SENTRAL_REG_FIFO_BYTES, &avail, sizeof(avail));
++	if (ret)
++		goto out;
++	total = le16_to_cpu(avail);
++	if (!total)
++		goto out;
++	if (total > SENTRAL_FIFO_BUF_SIZE) {
++		dev_err(&st->client->dev, "FIFO claims %zu bytes, flushing\n", total);
++		ret = -EIO;
++		goto out;
++	}
++
++	for (off = 0; off < total; off += SENTRAL_FIFO_READ_CHUNK) {
++		size_t chunk = min_t(size_t, SENTRAL_FIFO_READ_CHUNK, total - off);
++
++		ret = sentral_read(st, SENTRAL_REG_FIFO, st->fifo_buf + off, chunk);
++		if (ret)
++			goto out;
++	}
++	mutex_unlock(&st->io_lock);
++
++	mutex_lock(&st->lock);
++	ret = sentral_fifo_parse(st, st->fifo_buf, total);
++	mutex_unlock(&st->lock);
++	return ret;
++out:
++	mutex_unlock(&st->io_lock);
++	return ret;
++}
++
++static void sentral_check_wake_src(struct sentral *st)
++{
++	int val;
++	u8 cur;
++
++	val = sentral_read_byte(st, SENTRAL_REG_WAKE_SRC);
++	if (val < 0)
++		return;
++	cur = val;
++	if (cur == st->wake_src_prev)
++		return;
++
++	if ((cur & SENTRAL_WAKE_SRC_WRIST_TILT) !=
++	    (st->wake_src_prev & SENTRAL_WAKE_SRC_WRIST_TILT))
++		sentral_report_gesture(st, SENTRAL_GESTURE_WRIST_TILT);
++	if ((cur & SENTRAL_WAKE_SRC_SIG_MOTION) !=
++	    (st->wake_src_prev & SENTRAL_WAKE_SRC_SIG_MOTION))
++		sentral_report_gesture(st, SENTRAL_GESTURE_SIG_MOTION);
++	st->wake_src_prev = cur;
++}
++
++static irqreturn_t sentral_irq_thread(int irq, void *data)
++{
++	struct sentral *st = data;
++	int ret;
++
++	if (!st->running)
++		return IRQ_HANDLED;
++
++	if (sentral_gestures)
++		sentral_check_wake_src(st);
++
++	ret = sentral_fifo_read(st);
++	if (ret == -EIO)
++		schedule_work(&st->reset_work);
++
++	return IRQ_HANDLED;
++}
++
++static void sentral_watchdog_work(struct work_struct *work)
++{
++	struct sentral *st = container_of(to_delayed_work(work), struct sentral,
++					  watchdog_work);
++	int err;
++
++	if (!st->running)
++		return;
++
++	err = sentral_read_byte(st, SENTRAL_REG_ERROR);
++	if (err == SENTRAL_ERR_MATH || err == SENTRAL_ERR_MEM ||
++	    err == SENTRAL_ERR_STACK_OVERFLOW) {
++		dev_err(&st->client->dev, "fatal firmware error %#x, restarting\n", err);
++		schedule_work(&st->reset_work);
++		return;
++	}
++	if (err > 0)
++		dev_dbg(&st->client->dev, "error register %#x\n", err);
++
++	/* Catch anything a missed interrupt edge left in the FIFO */
++	sentral_fifo_read(st);
++
++	if (st->enabled)
++		schedule_delayed_work(&st->watchdog_work,
++				      msecs_to_jiffies(SENTRAL_WATCHDOG_MS));
++}
++
++/* ------------------------------------------------------------------------- */
++/* Firmware upload and start-up                                              */
++
++static int sentral_upload_firmware(struct sentral *st)
++{
++	const struct sentral_fw_header *hdr;
++	const struct firmware *fw;
++	const __le32 *words;
++	size_t remaining;
++	__le32 crc_le;
++	u32 crc;
++	int ret;
++
++	ret = request_firmware(&fw, st->fw_name, &st->client->dev);
++	if (ret)
++		return ret;
++
++	if (fw->size < sizeof(*hdr)) {
++		ret = -EINVAL;
++		goto release;
++	}
++	hdr = (const struct sentral_fw_header *)fw->data;
++	if (le16_to_cpu(hdr->signature) != SENTRAL_FW_SIGNATURE) {
++		dev_err(&st->client->dev, "%s: bad firmware signature %#x\n",
++			st->fw_name, le16_to_cpu(hdr->signature));
++		ret = -EINVAL;
++		goto release;
++	}
++	if (sizeof(*hdr) + le16_to_cpu(hdr->text_length) > fw->size ||
++	    (fw->size - sizeof(*hdr)) % 4) {
++		dev_err(&st->client->dev, "%s: bad firmware size %zu\n",
++			st->fw_name, fw->size);
++		ret = -EINVAL;
++		goto release;
++	}
++
++	mutex_lock(&st->io_lock);
++
++	ret = sentral_write_byte(st, SENTRAL_REG_RESET_REQ, 1);
++	if (ret)
++		goto unlock;
++	usleep_range(10000, 20000);
++
++	ret = sentral_update_byte(st, SENTRAL_REG_CHIP_CONTROL,
++				  SENTRAL_CHIP_CONTROL_UPLOAD | SENTRAL_CHIP_CONTROL_CPU_RUN,
++				  SENTRAL_CHIP_CONTROL_UPLOAD);
++	if (ret)
++		goto unlock;
++
++	/* The text is stored little endian; the hub wants the words swapped */
++	words = (const __le32 *)(fw->data + sizeof(*hdr));
++	remaining = fw->size - sizeof(*hdr);
++	while (remaining) {
++		__be32 chunk[SENTRAL_FW_UPLOAD_CHUNK / 4];
++		size_t n = min_t(size_t, remaining, sizeof(chunk));
++		unsigned int i;
++
++		for (i = 0; i < n / 4; i++)
++			chunk[i] = cpu_to_be32(le32_to_cpu(words[i]));
++		ret = sentral_write(st, SENTRAL_REG_UPLOAD_DATA, chunk, n);
++		if (ret)
++			goto unlock;
++		words += n / 4;
++		remaining -= n;
++	}
++
++	ret = sentral_update_byte(st, SENTRAL_REG_CHIP_CONTROL,
++				  SENTRAL_CHIP_CONTROL_UPLOAD, 0);
++	if (ret)
++		goto unlock;
++
++	ret = sentral_read(st, SENTRAL_REG_CRC_HOST, &crc_le, sizeof(crc_le));
++	if (ret)
++		goto unlock;
++	crc = le32_to_cpu(crc_le);
++	if (crc != le32_to_cpu(hdr->text_crc)) {
++		dev_err(&st->client->dev, "firmware CRC mismatch: hub %#x, image %#x\n",
++			crc, le32_to_cpu(hdr->text_crc));
++		ret = -EIO;
++		goto unlock;
++	}
++	st->fw_crc = crc;
++	dev_info(&st->client->dev, "uploaded %s (%zu bytes, CRC %#x)\n",
++		 st->fw_name, fw->size, crc);
++unlock:
++	mutex_unlock(&st->io_lock);
++release:
++	release_firmware(fw);
++	return ret;
++}
++
++static void sentral_read_sensor_limits(struct sentral *st)
++{
++	static const unsigned int ids[] = { SST_ACCEL, SST_MAGN, SST_GYRO,
++					    SST_STEP_COUNTER, SST_WRIST_TILT_GESTURE,
++					    SST_SIGNIFICANT_MOTION };
++	struct device *dev = &st->client->dev;
++	struct sentral_sensor_info info;
++	u8 status[16];
++	unsigned int i;
++
++	/*
++	 * The hub lists every sensor its firmware knows about, including
++	 * physical sensors the board does not have (the ZenWatch 2 has no
++	 * magnetometer): those are reported as "not present" in the status
++	 * bank and never acknowledge a configuration write.
++	 */
++	st->has_magn = true;
++	if (!sentral_param_read(st, SENTRAL_PAGE_SYSTEM,
++				SENTRAL_PARAM_SENSOR_STATUS, status, sizeof(status))) {
++		dev_dbg(dev, "sensor status: %*ph\n", (int)sizeof(status), status);
++		if (!FIELD_GET(SENTRAL_SENSOR_STATUS_POWER_MODE, status[SST_MAGN - 1]))
++			st->has_magn = false;
++	}
++
++	for (i = 0; i < ARRAY_SIZE(ids); i++) {
++		if (sentral_param_read(st, SENTRAL_PAGE_SENSORS, ids[i], &info,
++				       sizeof(info)) || !info.driver_id) {
++			if (ids[i] == SST_MAGN)
++				st->has_magn = false;
++			continue;
++		}
++		st->max_rate[ids[i]] = le16_to_cpu(info.max_rate);
++		st->max_range[ids[i]] = le16_to_cpu(info.max_range);
++		dev_dbg(&st->client->dev,
++			"sensor %u: driver %u v%u, range %u, resolution %u bits, max %u Hz\n",
++			ids[i], info.driver_id, info.driver_version,
++			le16_to_cpu(info.max_range), le16_to_cpu(info.resolution),
++			le16_to_cpu(info.max_rate));
++	}
++
++	dev_info(dev, "accelerometer, gyroscope%s (magnetometer status %#x)\n",
++		 st->has_magn ? ", magnetometer" : "", status[SST_MAGN - 1]);
++
++	/*
++	 * Ask for a fixed dynamic range (g, dps, uT) with every configuration
++	 * write so the 16 bit samples have a known scale: the maximum range
++	 * the hub advertises is the sensor's capability, not what the firmware
++	 * scales the samples to when left to its defaults.
++	 */
++	st->range[SST_ACCEL] = 4;
++	st->range[SST_GYRO] = 2000;
++	st->range[SST_MAGN] = 1000;
++	for (i = 0; i < ARRAY_SIZE(ids); i++)
++		if (st->max_range[ids[i]] && st->range[ids[i]] > st->max_range[ids[i]])
++			st->range[ids[i]] = st->max_range[ids[i]];
++}
++
++static int sentral_set_fifo_watermark(struct sentral *st)
++{
++	struct sentral_fifo_control ctrl;
++	u16 size;
++	int ret;
++
++	ret = sentral_param_read(st, SENTRAL_PAGE_SYSTEM, SENTRAL_PARAM_FIFO_CTRL,
++				 &ctrl, sizeof(ctrl));
++	if (ret)
++		return ret;
++	size = le16_to_cpu(ctrl.size);
++	dev_dbg(&st->client->dev, "FIFO size %u bytes\n", size);
++	if (size <= SENTRAL_FIFO_WATERMARK_MARGIN)
++		return 0;
++	ctrl.watermark = cpu_to_le16(size - SENTRAL_FIFO_WATERMARK_MARGIN);
++	return sentral_param_write(st, SENTRAL_PAGE_SYSTEM, SENTRAL_PARAM_FIFO_CTRL,
++				   &ctrl, sizeof(ctrl));
++}
++
++static int sentral_start(struct sentral *st)
++{
++	struct device *dev = &st->client->dev;
++	unsigned long timeout;
++	unsigned int id;
++	int ret;
++
++	mutex_lock(&st->lock);
++	st->running = false;
++	st->initialized = false;
++	st->enabled = 0;
++	reinit_completion(&st->sample_done[0]);
++	mutex_unlock(&st->lock);
++
++	ret = sentral_upload_firmware(st);
++	if (ret)
++		return ret;
++
++	msleep(100);
++	ret = sentral_update_byte(st, SENTRAL_REG_CHIP_CONTROL,
++				  SENTRAL_CHIP_CONTROL_CPU_RUN, SENTRAL_CHIP_CONTROL_CPU_RUN);
++	if (ret)
++		return ret;
++
++	/*
++	 * The firmware announces itself with an "Initialized" meta event in
++	 * the FIFO. The interrupt line may already be high from before the
++	 * reset, so poll the FIFO as well instead of relying on the edge.
++	 */
++	st->running = true;
++	timeout = jiffies + msecs_to_jiffies(SENTRAL_INIT_TIMEOUT_MS);
++	while (!st->initialized && time_before(jiffies, timeout)) {
++		msleep(50);
++		sentral_fifo_read(st);
++	}
++	if (!st->initialized) {
++		dev_err(dev, "firmware did not initialize (error %#x, status %#x)\n",
++			sentral_read_byte(st, SENTRAL_REG_ERROR),
++			sentral_read_byte(st, SENTRAL_REG_HOST_STATUS));
++		st->running = false;
++		return -ETIMEDOUT;
++	}
++
++	sentral_read_sensor_limits(st);
++	sentral_set_fifo_watermark(st);
++
++	mutex_lock(&st->lock);
++	st->wake_src_prev = 0;
++	/*
++	 * The gesture algorithms sample at the rate they are given; ask for
++	 * the maximum the firmware advertises for them.
++	 */
++	st->rate[SST_WRIST_TILT_GESTURE] = st->max_rate[SST_WRIST_TILT_GESTURE] ?: 16;
++	st->rate[SST_SIGNIFICANT_MOTION] = st->max_rate[SST_SIGNIFICANT_MOTION] ?: 16;
++	/* Turn on the gestures and whatever userspace had enabled before a restart */
++	for (id = SST_ACCEL; id < SST_MAX; id++)
++		sentral_sync_sensor(st, id);
++	mutex_unlock(&st->lock);
++
++	if (st->enabled)
++		schedule_delayed_work(&st->watchdog_work,
++				      msecs_to_jiffies(SENTRAL_WATCHDOG_MS));
++	return 0;
++}
++
++static void sentral_reset_work(struct work_struct *work)
++{
++	struct sentral *st = container_of(work, struct sentral, reset_work);
++	int ret;
++
++	dev_warn(&st->client->dev, "restarting the sensor hub\n");
++	ret = sentral_start(st);
++	if (ret)
++		dev_err(&st->client->dev, "restart failed: %d\n", ret);
++}
++
++/* ------------------------------------------------------------------------- */
++/* IIO                                                                       */
++
++static int sentral_iio_to_id(enum iio_chan_type type)
++{
++	switch (type) {
++	case IIO_ACCEL:
++		return SST_ACCEL;
++	case IIO_MAGN:
++		return SST_MAGN;
++	case IIO_ANGL_VEL:
++		return SST_GYRO;
++	case IIO_STEPS:
++		return SST_STEP_COUNTER;
++	default:
++		return -EINVAL;
++	}
++}
++
++/*
++ * Samples are signed 16 bit over +/- the dynamic range: g for the
++ * accelerometer, degrees per second for the gyroscope and microtesla for
++ * the magnetometer. Convert to the IIO units (m/s^2, rad/s, gauss) as a
++ * nano scale factor.
++ */
++static int sentral_scale(struct sentral *st, unsigned int id, int *val, int *val2)
++{
++	u64 nano;
++
++	switch (id) {
++	case SST_ACCEL:
++		nano = (u64)st->range[id] * 9806650000ULL;
++		break;
++	case SST_GYRO:
++		nano = (u64)st->range[id] * 17453293ULL;
++		break;
++	case SST_MAGN:
++		nano = (u64)st->range[id] * 10000000ULL;
++		break;
++	default:
++		return -EINVAL;
++	}
++	nano = div_u64(nano, 32768);
++	*val = div_u64_rem(nano, NANO, (u32 *)val2);
++	return IIO_VAL_INT_PLUS_NANO;
++}
++
++/* Turn a sensor on for a raw read and wait for a fresh sample */
++static int sentral_ondemand_sample(struct sentral *st, unsigned int id)
++{
++	int ret;
++
++	mutex_lock(&st->lock);
++	st->ondemand_deadline[id] = jiffies + msecs_to_jiffies(SENTRAL_ONDEMAND_IDLE_MS);
++	if (!test_bit(id, &st->enabled)) {
++		reinit_completion(&st->sample_done[id]);
++		set_bit(id, &st->ondemand);
++		ret = sentral_sync_sensor(st, id);
++		if (ret) {
++			clear_bit(id, &st->ondemand);
++			mutex_unlock(&st->lock);
++			return ret;
++		}
++		if (!delayed_work_pending(&st->watchdog_work))
++			schedule_delayed_work(&st->watchdog_work,
++					      msecs_to_jiffies(SENTRAL_WATCHDOG_MS));
++	} else if (!test_bit(id, &st->ondemand)) {
++		set_bit(id, &st->ondemand);
++	}
++	mutex_unlock(&st->lock);
++
++	mod_delayed_work(system_wq, &st->idle_work,
++			 msecs_to_jiffies(SENTRAL_ONDEMAND_IDLE_MS));
++
++	if (!wait_for_completion_timeout(&st->sample_done[id],
++					 msecs_to_jiffies(SENTRAL_SAMPLE_TIMEOUT_MS)))
++		return -ETIMEDOUT;
++	return 0;
++}
++
++static int sentral_read_raw(struct iio_dev *indio_dev,
++			    struct iio_chan_spec const *chan,
++			    int *val, int *val2, long mask)
++{
++	struct sentral *st = iio_priv(indio_dev);
++	int id = sentral_iio_to_id(chan->type);
++	int ret;
++
++	if (id < 0)
++		return id;
++
++	switch (mask) {
++	case IIO_CHAN_INFO_RAW:
++		if (!iio_device_claim_direct(indio_dev))
++			return -EBUSY;
++		ret = sentral_ondemand_sample(st, id);
++		if (!ret) {
++			mutex_lock(&st->lock);
++			*val = st->latest[id][chan->channel2 - IIO_MOD_X];
++			mutex_unlock(&st->lock);
++		}
++		iio_device_release_direct(indio_dev);
++		return ret ?: IIO_VAL_INT;
++	case IIO_CHAN_INFO_PROCESSED:
++		if (chan->type != IIO_STEPS)
++			return -EINVAL;
++		mutex_lock(&st->lock);
++		*val = min_t(u64, st->steps_total, INT_MAX);
++		mutex_unlock(&st->lock);
++		return IIO_VAL_INT;
++	case IIO_CHAN_INFO_SCALE:
++		mutex_lock(&st->lock);
++		ret = sentral_scale(st, id, val, val2);
++		mutex_unlock(&st->lock);
++		return ret;
++	case IIO_CHAN_INFO_SAMP_FREQ:
++		mutex_lock(&st->lock);
++		*val = st->rate[id] ?: SENTRAL_DEFAULT_RATE_HZ;
++		mutex_unlock(&st->lock);
++		return IIO_VAL_INT;
++	case IIO_CHAN_INFO_ENABLE:
++		if (chan->type != IIO_STEPS)
++			return -EINVAL;
++		*val = test_bit(id, &st->steps_user) ? 1 : 0;
++		return IIO_VAL_INT;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int sentral_write_raw(struct iio_dev *indio_dev,
++			     struct iio_chan_spec const *chan,
++			     int val, int val2, long mask)
++{
++	struct sentral *st = iio_priv(indio_dev);
++	int id = sentral_iio_to_id(chan->type);
++	int ret = 0;
++
++	if (id < 0)
++		return id;
++
++	switch (mask) {
++	case IIO_CHAN_INFO_SAMP_FREQ:
++		if (val < 1 || val2 || val > U16_MAX)
++			return -EINVAL;
++		mutex_lock(&st->lock);
++		st->rate[id] = val;
++		if (test_bit(id, &st->enabled))
++			ret = sentral_set_rate(st, id, val);
++		mutex_unlock(&st->lock);
++		return ret;
++	case IIO_CHAN_INFO_ENABLE:
++		if (chan->type != IIO_STEPS)
++			return -EINVAL;
++		mutex_lock(&st->lock);
++		if (val) {
++			if (!st->rate[id])
++				st->rate[id] = 1;
++			set_bit(id, &st->steps_user);
++		} else {
++			clear_bit(id, &st->steps_user);
++		}
++		ret = sentral_sync_sensor(st, id);
++		mutex_unlock(&st->lock);
++		if (!ret && val && !delayed_work_pending(&st->watchdog_work))
++			schedule_delayed_work(&st->watchdog_work,
++					      msecs_to_jiffies(SENTRAL_WATCHDOG_MS));
++		return ret;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int sentral_write_raw_get_fmt(struct iio_dev *indio_dev,
++				     struct iio_chan_spec const *chan, long mask)
++{
++	switch (mask) {
++	case IIO_CHAN_INFO_SAMP_FREQ:
++		return IIO_VAL_INT;
++	default:
++		return IIO_VAL_INT_PLUS_MICRO;
++	}
++}
++
++static const struct iio_info sentral_iio_info = {
++	.read_raw = sentral_read_raw,
++	.write_raw = sentral_write_raw,
++	.write_raw_get_fmt = sentral_write_raw_get_fmt,
++};
++
++static int sentral_buffer_postenable(struct iio_dev *indio_dev)
++{
++	struct sentral *st = iio_priv(indio_dev);
++	int ret = 0;
++
++	mutex_lock(&st->lock);
++	memset(&st->scan, 0, sizeof(st->scan));
++	if (test_bit(SENTRAL_SCAN_ACCEL_X, indio_dev->active_scan_mask) ||
++	    test_bit(SENTRAL_SCAN_ACCEL_Y, indio_dev->active_scan_mask) ||
++	    test_bit(SENTRAL_SCAN_ACCEL_Z, indio_dev->active_scan_mask))
++		set_bit(SST_ACCEL, &st->buffer_users);
++	if (test_bit(SENTRAL_SCAN_MAGN_X, indio_dev->active_scan_mask) ||
++	    test_bit(SENTRAL_SCAN_MAGN_Y, indio_dev->active_scan_mask) ||
++	    test_bit(SENTRAL_SCAN_MAGN_Z, indio_dev->active_scan_mask))
++		set_bit(SST_MAGN, &st->buffer_users);
++	if (test_bit(SENTRAL_SCAN_GYRO_X, indio_dev->active_scan_mask) ||
++	    test_bit(SENTRAL_SCAN_GYRO_Y, indio_dev->active_scan_mask) ||
++	    test_bit(SENTRAL_SCAN_GYRO_Z, indio_dev->active_scan_mask))
++		set_bit(SST_GYRO, &st->buffer_users);
++	ret = sentral_sync_sensor(st, SST_ACCEL);
++	ret = ret ?: sentral_sync_sensor(st, SST_MAGN);
++	ret = ret ?: sentral_sync_sensor(st, SST_GYRO);
++	mutex_unlock(&st->lock);
++
++	if (!ret && !delayed_work_pending(&st->watchdog_work))
++		schedule_delayed_work(&st->watchdog_work,
++				      msecs_to_jiffies(SENTRAL_WATCHDOG_MS));
++	return ret;
++}
++
++static int sentral_buffer_predisable(struct iio_dev *indio_dev)
++{
++	struct sentral *st = iio_priv(indio_dev);
++
++	mutex_lock(&st->lock);
++	st->buffer_users = 0;
++	sentral_sync_sensor(st, SST_ACCEL);
++	sentral_sync_sensor(st, SST_MAGN);
++	sentral_sync_sensor(st, SST_GYRO);
++	mutex_unlock(&st->lock);
++	return 0;
++}
++
++static const struct iio_buffer_setup_ops sentral_buffer_ops = {
++	.postenable = sentral_buffer_postenable,
++	.predisable = sentral_buffer_predisable,
++};
++
++#define SENTRAL_VEC_CHANNEL(_type, _mod, _scan)				\
++{									\
++	.type = _type,							\
++	.modified = 1,							\
++	.channel2 = _mod,						\
++	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),			\
++	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE) |		\
++				    BIT(IIO_CHAN_INFO_SAMP_FREQ),	\
++	.scan_index = _scan,						\
++	.scan_type = {							\
++		.sign = 's',						\
++		.realbits = 16,						\
++		.storagebits = 16,					\
++		.endianness = IIO_CPU,					\
++	},								\
++}
++
++static const struct iio_chan_spec sentral_channels[] = {
++	SENTRAL_VEC_CHANNEL(IIO_ACCEL, IIO_MOD_X, SENTRAL_SCAN_ACCEL_X),
++	SENTRAL_VEC_CHANNEL(IIO_ACCEL, IIO_MOD_Y, SENTRAL_SCAN_ACCEL_Y),
++	SENTRAL_VEC_CHANNEL(IIO_ACCEL, IIO_MOD_Z, SENTRAL_SCAN_ACCEL_Z),
++	SENTRAL_VEC_CHANNEL(IIO_MAGN, IIO_MOD_X, SENTRAL_SCAN_MAGN_X),
++	SENTRAL_VEC_CHANNEL(IIO_MAGN, IIO_MOD_Y, SENTRAL_SCAN_MAGN_Y),
++	SENTRAL_VEC_CHANNEL(IIO_MAGN, IIO_MOD_Z, SENTRAL_SCAN_MAGN_Z),
++	SENTRAL_VEC_CHANNEL(IIO_ANGL_VEL, IIO_MOD_X, SENTRAL_SCAN_GYRO_X),
++	SENTRAL_VEC_CHANNEL(IIO_ANGL_VEL, IIO_MOD_Y, SENTRAL_SCAN_GYRO_Y),
++	SENTRAL_VEC_CHANNEL(IIO_ANGL_VEL, IIO_MOD_Z, SENTRAL_SCAN_GYRO_Z),
++	{
++		.type = IIO_STEPS,
++		.info_mask_separate = BIT(IIO_CHAN_INFO_PROCESSED) |
++				      BIT(IIO_CHAN_INFO_ENABLE) |
++				      BIT(IIO_CHAN_INFO_SAMP_FREQ),
++		.scan_index = -1,
++	},
++	IIO_CHAN_SOFT_TIMESTAMP(SENTRAL_SCAN_TIMESTAMP),
++};
++
++/* ------------------------------------------------------------------------- */
++/* Probe                                                                     */
++
++static int sentral_register_input(struct sentral *st)
++{
++	struct input_dev *input;
++
++	input = devm_input_allocate_device(&st->client->dev);
++	if (!input)
++		return -ENOMEM;
++
++	input->name = "SENtral gestures";
++	input->phys = "sentral/input0";
++	input->id.bustype = BUS_I2C;
++	input_set_capability(input, EV_MSC, MSC_GESTURE);
++	input_set_capability(input, EV_KEY, KEY_WAKEUP);
++
++	st->input = input;
++	return input_register_device(input);
++}
++
++static int sentral_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct iio_chan_spec *channels;
++	struct iio_dev *indio_dev;
++	struct sentral *st;
++	unsigned int i, n;
++	int ret;
++
++	indio_dev = devm_iio_device_alloc(dev, sizeof(*st));
++	if (!indio_dev)
++		return -ENOMEM;
++
++	st = iio_priv(indio_dev);
++	st->client = client;
++	st->indio_dev = indio_dev;
++	st->irq = client->irq;
++	mutex_init(&st->io_lock);
++	mutex_init(&st->lock);
++	for (i = 0; i < SST_MAX; i++)
++		init_completion(&st->sample_done[i]);
++	INIT_DELAYED_WORK(&st->idle_work, sentral_idle_work);
++	INIT_DELAYED_WORK(&st->watchdog_work, sentral_watchdog_work);
++	INIT_WORK(&st->reset_work, sentral_reset_work);
++
++	st->fifo_buf = devm_kmalloc(dev, SENTRAL_FIFO_BUF_SIZE, GFP_KERNEL);
++	if (!st->fifo_buf)
++		return -ENOMEM;
++
++	ret = device_property_read_string(dev, "firmware-name", &st->fw_name);
++	if (ret)
++		st->fw_name = "em7184.fw";
++
++	ret = devm_regulator_bulk_get_enable(dev, ARRAY_SIZE(sentral_supplies),
++					     sentral_supplies);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to enable the supplies\n");
++	/* Let the hub and its companion sensors come out of power-on reset */
++	msleep(20);
++
++	ret = sentral_read_byte(st, SENTRAL_REG_PRODUCT_ID);
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "no SENtral at %#x\n", client->addr);
++	st->product_id = ret;
++	ret = sentral_read_byte(st, SENTRAL_REG_REV_ID);
++	if (ret < 0)
++		return ret;
++	st->rev_id = ret;
++	dev_info(dev, "SENtral product %#x revision %#x\n", st->product_id, st->rev_id);
++
++	if (st->irq <= 0)
++		return dev_err_probe(dev, -EINVAL, "an interrupt is required\n");
++
++	if (sentral_gestures) {
++		ret = sentral_register_input(st);
++		if (ret)
++			return dev_err_probe(dev, ret, "failed to register input device\n");
++	}
++
++	ret = devm_request_threaded_irq(dev, st->irq, NULL, sentral_irq_thread,
++					IRQF_ONESHOT, dev_name(dev), st);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to request irq %d\n", st->irq);
++
++	/* Uploads the firmware and finds out which sensors the board has */
++	ret = sentral_start(st);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to start the sensor hub\n");
++
++	channels = devm_kmemdup(dev, sentral_channels, sizeof(sentral_channels),
++				GFP_KERNEL);
++	if (!channels)
++		return -ENOMEM;
++	for (i = 0, n = 0; i < ARRAY_SIZE(sentral_channels); i++) {
++		if (sentral_channels[i].type == IIO_MAGN && !st->has_magn)
++			continue;
++		channels[n++] = sentral_channels[i];
++	}
++	st->scan_masks[0] = GENMASK(SENTRAL_SCAN_GYRO_Z, SENTRAL_SCAN_ACCEL_X);
++	if (!st->has_magn)
++		st->scan_masks[0] &= ~GENMASK(SENTRAL_SCAN_MAGN_Z, SENTRAL_SCAN_MAGN_X);
++
++	indio_dev->name = "sentral";
++	indio_dev->info = &sentral_iio_info;
++	indio_dev->modes = INDIO_DIRECT_MODE;
++	indio_dev->channels = channels;
++	indio_dev->num_channels = n;
++	indio_dev->available_scan_masks = st->scan_masks;
++
++	ret = devm_iio_kfifo_buffer_setup(dev, indio_dev, &sentral_buffer_ops);
++	if (ret)
++		return ret;
++
++	ret = devm_iio_device_register(dev, indio_dev);
++	if (ret)
++		return ret;
++
++	/* The i2c core sets the interrupt up as the wake irq for wakeup-source */
++	device_init_wakeup(dev, device_property_read_bool(dev, "wakeup-source"));
++	i2c_set_clientdata(client, st);
++	return 0;
++}
++
++static void sentral_remove(struct i2c_client *client)
++{
++	struct sentral *st = i2c_get_clientdata(client);
++
++	st->running = false;
++	cancel_work_sync(&st->reset_work);
++	cancel_delayed_work_sync(&st->watchdog_work);
++	cancel_delayed_work_sync(&st->idle_work);
++	/* Park the firmware: all sensors off, algorithm idle */
++	sentral_write_byte(st, SENTRAL_REG_RESET_REQ, 1);
++}
++
++static int sentral_suspend(struct device *dev)
++{
++	struct sentral *st = i2c_get_clientdata(to_i2c_client(dev));
++
++	int ret;
++
++	cancel_delayed_work_sync(&st->watchdog_work);
++	cancel_delayed_work_sync(&st->idle_work);
++	if (!st->running)
++		return 0;
++	/*
++	 * Tell the firmware the host sleeps: it stops asserting the interrupt
++	 * for ordinary samples and only wakes us for the wake-up gestures
++	 * (counted in the wake source register) and FIFO watermark events.
++	 */
++	ret = sentral_update_byte(st, SENTRAL_REG_HOST_CONTROL,
++				  SENTRAL_HOST_CONTROL_AP_SUSPENDED,
++				  SENTRAL_HOST_CONTROL_AP_SUSPENDED);
++	/*
++	 * The interrupt stays armed as a wake source, but the thread must not
++	 * touch the bus before the I2C controller has resumed: service the
++	 * wake-up from the resume callback instead.
++	 */
++	disable_irq(st->irq);
++	return ret;
++}
++
++static int sentral_resume(struct device *dev)
++{
++	struct sentral *st = i2c_get_clientdata(to_i2c_client(dev));
++	int ret;
++
++	if (!st->running)
++		return 0;
++	ret = sentral_update_byte(st, SENTRAL_REG_HOST_CONTROL,
++				  SENTRAL_HOST_CONTROL_AP_SUSPENDED, 0);
++	/* Report the gesture that woke us up and drain what the hub queued */
++	if (sentral_gestures)
++		sentral_check_wake_src(st);
++	sentral_fifo_read(st);
++	enable_irq(st->irq);
++	if (st->enabled)
++		schedule_delayed_work(&st->watchdog_work, 0);
++	return ret;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(sentral_pm_ops, sentral_suspend, sentral_resume);
++
++static const struct of_device_id sentral_of_match[] = {
++	{ .compatible = "pni,em7184" },
++	{ .compatible = "pni,em7180" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, sentral_of_match);
++
++static const struct i2c_device_id sentral_i2c_id[] = {
++	{ "em7184" },
++	{ "em7180" },
++	{ }
++};
++MODULE_DEVICE_TABLE(i2c, sentral_i2c_id);
++
++static struct i2c_driver sentral_driver = {
++	.driver = {
++		.name = "pni-sentral",
++		.of_match_table = sentral_of_match,
++		.pm = pm_sleep_ptr(&sentral_pm_ops),
++	},
++	.probe = sentral_probe,
++	.remove = sentral_remove,
++	.id_table = sentral_i2c_id,
++};
++module_i2c_driver(sentral_driver);
++
++MODULE_DESCRIPTION("PNI SENtral (EM7180/EM7184) sensor hub driver");
++MODULE_AUTHOR("Florent Revest <revestflo@gmail.com>");
++MODULE_LICENSE("GPL");
++MODULE_FIRMWARE("em7184.fw");

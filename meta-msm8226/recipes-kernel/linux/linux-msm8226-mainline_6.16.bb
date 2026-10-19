@@ -47,6 +47,8 @@ SRC_URI = "git://github.com/z3ntu/linux;branch=qcom-msm8226-6.16.y-tmp;protocol=
     file://0031-power-supply-generic-adc-battery-Prefer-the-charger-.patch \
     file://0032-iio-adc-qcom-spmi-iadc-fix-the-sign-and-the-unit-of-.patch \
     file://0033-ARM-dts-qcom-apq8026-asus-sparrow-Expose-the-battery.patch \
+    file://0034-iio-imu-Add-a-driver-for-the-PNI-SENtral-EM7180-EM71.patch \
+    file://0035-ARM-dts-qcom-apq8026-asus-sparrow-Add-the-EM7184-sen.patch \
     file://defconfig \
 "
 SRCREV = "c25e1f61d37c81128319f8c2a3321332cac2aa85"

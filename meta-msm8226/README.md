@@ -14,7 +14,7 @@ AsteroidOS watches).
 
 | machine | watch | state |
 |---|---|---|
-| sparrow-mainline | ASUS ZenWatch 2 WI501Q | reference device: display, GPU (freedreno), touch, WLAN, BT, ADSP, battery gauge and charger, USB console and SSH |
+| sparrow-mainline | ASUS ZenWatch 2 WI501Q | reference device: display, GPU (freedreno), touch, WLAN, BT, ADSP, battery gauge and charger, sensor hub (accelerometer, gyroscope, steps, tilt-to-wake), USB console and SSH |
 
 The other msm8226 watches (wren, lenok, bass, anthias, dory, sturgeon, smelt)
 and the MSM8926 nemo follow once their device trees have been tested on
@@ -90,6 +90,12 @@ devices confirm them:
   battery current in amperes (always 0) and wrapped discharge currents
   (0032), sparrow feeds its external 10 mOhm sense channel to the fuel
   gauge as current_now (0033)
+- sensors: `pni_sentral` IIO driver for the PNI SENtral / EM7184 sensor hub
+  (0034, module, firmware `em7184.fw` from the stock image) and its sparrow
+  node (0035, sensors supplied by L19/LVS1 which the bootloader leaves off):
+  accel/gyro raw + buffer (magnetometer channels only when the hub reports
+  one; the ZenWatch 2 has none), step counter, wrist tilt and significant
+  motion as input events
 - cpuidle: the cores only WFI. A `qcom,idle-state-spc` idle state copied
   from msm8974 hangs sparrow hard (no USB, no panic, no warm reset) within
   seconds of boot, so it is not in the tree; power collapse needs debugging
@@ -167,6 +173,13 @@ with `fastboot boot` images from a working kernel; crashes after boot
 - `usb-moded`: developer mode over CDC ECM (works with macOS and Linux
   hosts without a driver) on the shared configfs stack, cable state forced
   to connected until charger detection is wired up.
+- `sensorfw`: `primaryuse.conf` points the accelerometer, gyroscope and
+  magnetometer adaptors at the IIO device `sentral` (iiosensorsadaptor).
+  No IIO adaptor exists yet for the step counter. Tilt-to-wake does not go
+  through sensorfw: the `pni_sentral` driver reports the hub's wrist-tilt
+  gesture as `KEY_WAKEUP` on its "SENtral gestures" input device and mce
+  unblanks on it (works when the watch is worn; the hub's algorithm does not
+  trigger on a watch handled on a desk).
 - `busybox`: `ifconfig` applet enabled; usb-moded configures the developer
   mode interface with it, without it usb0 stays down (no SSH over USB).
 - `asteroid-initramfs-scripts`: `machine.conf` generated from

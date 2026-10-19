@@ -1,0 +1,62 @@
+From dbaf2d41189cbe13de4b8c93ced5d24c7e450e16 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Sun, 18 Oct 2026 15:47:12 +0000
+Subject: [PATCH] ARM: dts: qcom: apq8026-asus-sparrow: Add the EM7184 sensor
+ hub
+
+The ZenWatch 2 has a PNI SENtral (EM7184) sensor hub at 0x28 on BLSP1
+QUP2 with its host interrupt on GPIO 111 (from the downstream
+sparrow_pr3_msm8226-720p-mtp.dtsi). The firmware name matches the blob
+shipped from the stock image.
+
+The sensors are supplied by L19 (2.85 V) and LVS1, which the downstream
+tree keeps always-on.
+---
+ .../dts/qcom/qcom-apq8026-asus-sparrow.dts    | 27 +++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+index 09739cfe4..ce316b861 100644
+--- a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
++++ b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+@@ -115,6 +115,26 @@ &adsp {
+ 	status = "okay";
+ };
+ 
++&blsp1_i2c2 {
++	status = "okay";
++
++	/*
++	 * PNI SENtral sensor fusion hub (EM7184) in front of the accelerometer,
++	 * gyroscope and magnetometer; firmware uploaded by the driver.
++	 */
++	sensor-hub@28 {
++		compatible = "pni,em7184";
++		reg = <0x28>;
++		interrupts-extended = <&tlmm 111 IRQ_TYPE_EDGE_RISING>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&sensor_hub_default_state>;
++		vdd-supply = <&pm8226_l19>;
++		vddio-supply = <&pm8226_lvs1>;
++		firmware-name = "em7184.fw";
++		wakeup-source;
++	};
++};
++
+ &blsp1_i2c5 {
+ 	status = "okay";
+ 
+@@ -420,6 +440,13 @@ wlan_regulator_default_state: wlan-regulator-default-state {
+ 		drive-strength = <2>;
+ 		bias-pull-up;
+ 	};
++
++	sensor_hub_default_state: sensor-hub-default-state {
++		pins = "gpio111";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-down;
++	};
+ };
+ 
+ &usb {
