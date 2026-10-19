@@ -1,0 +1,42 @@
+From 39c1793f788ba161af01aca3ffdf654d79170c99 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:30:44 +0000
+Subject: [PATCH] Input: it7260 - use a level-triggered interrupt on the
+ ZenWatch 2
+
+The driver reads one packet per interrupt with a falling-edge trigger. A
+second packet arriving while the first is read leaves INT low, no new
+edge ever comes and touch is dead until something queries the chip. Take
+the trigger type from the device tree and declare the line level-low on
+sparrow.
+---
+ arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts | 2 +-
+ drivers/input/touchscreen/it7260_ts_i2c.c            | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+index 713bfc578..8720c48f0 100644
+--- a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
++++ b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+@@ -80,7 +80,7 @@ IT7260@46 {
+ 		compatible = "ITE,IT7260_ts";
+ 		reg = <0x46>;
+ 		interrupt-parent = <&tlmm>;
+-		interrupts = <17 0x2>;
++		interrupts = <17 IRQ_TYPE_LEVEL_LOW>;
+ 		reset = <16>;
+ 	};
+ };
+diff --git a/drivers/input/touchscreen/it7260_ts_i2c.c b/drivers/input/touchscreen/it7260_ts_i2c.c
+index 6875517d4..da5cb0060 100644
+--- a/drivers/input/touchscreen/it7260_ts_i2c.c
++++ b/drivers/input/touchscreen/it7260_ts_i2c.c
+@@ -1826,7 +1826,7 @@ static int IT7260_ts_probe(struct i2c_client *client)
+ 	INIT_DELAYED_WORK(&gl_ts->touchidle_on_work, touchIdleOnEvt);
+ 	INIT_DELAYED_WORK(&gl_ts->exit_idle_work, exitIdleEvt);
+ 
+-	if (request_threaded_irq(client->irq, NULL, IT7260_ts_threaded_handler, IRQF_TRIGGER_FALLING | IRQF_ONESHOT, client->name, gl_ts)) {
++	if (request_threaded_irq(client->irq, NULL, IT7260_ts_threaded_handler, IRQF_ONESHOT /* trigger type from DT: level-low, a pending packet left INT low wedged the edge IRQ */, client->name, gl_ts)) {
+ 		LOGE("request_irq failed\n");
+ 		goto err_irq_reg;
+ 	}

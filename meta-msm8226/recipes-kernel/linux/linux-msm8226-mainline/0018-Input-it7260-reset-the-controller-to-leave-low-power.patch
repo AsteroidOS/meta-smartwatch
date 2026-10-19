@@ -1,0 +1,202 @@
+From a9c38a9f7019196fdb2eec4934706f243d4300ff Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Mon, 19 Oct 2026 13:16:32 +0000
+Subject: [PATCH] Input: it7260 - reset the controller to leave low power mode
+
+The driver puts the controller in its low power mode when the display
+blanks and in suspend, and assumed that "any I2C access" brings it back
+on resume. On the ASUS ZenWatch 2 that is not the case: once in low
+power mode the chip NACKs every transfer, for minutes, however many
+accesses are made. Only a touch or a reset pulse wakes it.
+
+With the chip deaf, the ChangePalmThreshold() call in resume ran
+waitDeviceReady() to its full count: 500 iterations of two 15 ms retries
+each, about 30 s during which the resume path is blocked, the screen
+stays off and user space is still frozen. A power key press therefore
+appeared to do nothing for half a minute after every wake, and the next
+suspend paid the same 30 s again because the driver believed the chip
+was awake.
+
+Wake the chip for real: if it does not answer the first query, pulse the
+reset line (60 ms low, the same pulse the downstream ASUS driver used
+when leaving its ambient mode) and wait for the firmware to report
+ready, which takes about 220 ms. The line comes from a "reset-gpios"
+property; the legacy numeric "reset" property stays understood by the
+old code paths. While at it, make waitDeviceReady() give up after a few
+consecutive NACKs outside the probe, update and checksum paths, and
+skip the low power command in suspend when the chip already stopped
+answering. Do the same at probe: a warm reboot leaves the chip in
+whatever mode it was in, and one left in low power mode made
+chipIdentifyIT7260() fail.
+
+Measured on the ZenWatch 2 with a user space I2C probe: NACK after the
+power control command, still NACK 2 s after another access, ACK 220 ms
+after a 60 ms reset pulse with the query register at 0x01 (busy) then
+0x00 within 10 ms.
+---
+ drivers/input/touchscreen/it7260_ts_i2c.c | 79 ++++++++++++++++++++---
+ 1 file changed, 71 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/input/touchscreen/it7260_ts_i2c.c b/drivers/input/touchscreen/it7260_ts_i2c.c
+index 7200e3cf5..b8bcb4928 100644
+--- a/drivers/input/touchscreen/it7260_ts_i2c.c
++++ b/drivers/input/touchscreen/it7260_ts_i2c.c
+@@ -37,6 +37,7 @@
+ #include <linux/firmware.h>
+ #include <linux/timer.h>
+ #include <linux/gpio.h>
++#include <linux/gpio/consumer.h>
+ #include <linux/slab.h>
+ //#include <linux/sync.h>
+ #include <linux/proc_fs.h>
+@@ -103,6 +104,7 @@
+ #define SYSFS_RESULT_NOT_DONE		0
+ #define SYSFS_RESULT_SUCCESS		1
+ #define DEVICE_READY_MAX_WAIT		500
++#define DEVICE_NACK_MAX			5	/* consecutive NACKs before giving up a ready wait */
+ #define DEVICE_READY_MAX_PROBE_WAIT		50
+ #define DEVICE_READY_MAX_UPDATE_WAIT		50
+ #define DEVICE_READY_MAX_CHECKSUM_WAIT		500
+@@ -223,6 +225,8 @@ static int lastTouch = TOUCH_UP;
+ static unsigned long last_time_exit_low = 0;
+ static char fwVersion[20];
+ static int RESET_GPIO = 0;
++/* "reset-gpios" from DT (active low); NULL when the DT only carries the legacy "reset" number */
++static struct gpio_desc *reset_gpiod;
+ static int TP_DLMODE_GPIO_VALUE = 0;
+ static int ret = -1;
+ 
+@@ -314,6 +318,7 @@ static int waitDeviceReady(bool forever, bool slowly, bool probe, bool checksum)
+ {
+ 	uint8_t ucQuery;
+ 	uint32_t count;
++	uint32_t nacks = 0;
+ 
+ 	if (probe) {
+ 		count = DEVICE_READY_MAX_PROBE_WAIT;
+@@ -326,8 +331,19 @@ static int waitDeviceReady(bool forever, bool slowly, bool probe, bool checksum)
+ 	}
+ 
+ 	do {
+-		if (i2cReadNoReadyCheck(BUF_QUERY, &ucQuery, sizeof(ucQuery)) != 2)
++		if (i2cReadNoReadyCheck(BUF_QUERY, &ucQuery, sizeof(ucQuery)) != 2) {
+ 			ucQuery = CMD_STATUS_BUSY;
++			/*
++			 * In low power mode the controller does not answer on I2C
++			 * at all (only a touch or a reset wakes it, see
++			 * chipWakeUp()). Spinning the full count on a NACKing chip
++			 * takes ~30 s (500 x two 15 ms retries) and used to stall
++			 * every suspend and resume for that long.
++			 */
++			if (!probe && !update_flag && !checksum &&
++			    ++nacks >= DEVICE_NACK_MAX)
++				break;
++		}
+ 
+ 		if (slowly) {
+ 			mdelay(1000);
+@@ -361,6 +377,42 @@ static int i2cWrite(uint8_t bufferIndex, const uint8_t *dataBuffer, uint16_t dat
+ 	return i2cWriteNoReadyCheck(bufferIndex, dataBuffer, dataLength);
+ }
+ 
++/*
++ * Bring the controller back from the low power mode entered in suspend or by
++ * touchIdleOnEvt(). Contrary to what this driver used to assume, an I2C access
++ * does not wake it: on the ZenWatch 2 the chip keeps NACKing for minutes after
++ * any number of accesses and only comes back on a touch or on a reset pulse
++ * (it answers ~220 ms after a 60 ms pulse; downstream used the same pulse).
++ * Returns true when the chip answers.
++ */
++static bool chipWakeUp(void)
++{
++	uint8_t query;
++	int i;
++
++	if (i2cReadNoReadyCheck(BUF_QUERY, &query, sizeof(query)) == 2)
++		return true;
++
++	if (!reset_gpiod) {
++		LOGE("[%d] %s chip does not answer and there is no reset line to wake it\n", __LINE__, __func__);
++		return false;
++	}
++
++	gpiod_set_value_cansleep(reset_gpiod, 1);
++	msleep(60);
++	gpiod_set_value_cansleep(reset_gpiod, 0);
++	for (i = 1; i <= 50; i++) {
++		msleep(10);
++		if (i2cReadNoReadyCheck(BUF_QUERY, &query, sizeof(query)) == 2 &&
++		    !(query & CMD_STATUS_BUSY)) {
++			LOGI("[%d] %s chip reset, ready after %d ms\n", __LINE__, __func__, 60 + i * 10);
++			return true;
++		}
++	}
++	LOGE("[%d] %s chip does not answer after a reset\n", __LINE__, __func__);
++	return false;
++}
++
+ static bool chipFirmwareReinitialize(uint8_t cmdOfChoice)
+ {
+ 	uint8_t cmd[] = {cmdOfChoice};
+@@ -1733,6 +1785,17 @@ static int IT7260_ts_probe(struct i2c_client *client)
+ 	RESET_GPIO = parse_reset_gpio(&client->dev);
+ 	LOGI("parse reset gpio RESET_GPIO = %d.\n", RESET_GPIO);
+ 
++	/* deasserted; used by chipWakeUp() to leave low power mode */
++	reset_gpiod = devm_gpiod_get_optional(&client->dev, "reset", GPIOD_OUT_LOW);
++	if (IS_ERR(reset_gpiod)) {
++		LOGE("failed to get reset-gpios: %ld\n", PTR_ERR(reset_gpiod));
++		reset_gpiod = NULL;
++	}
++
++	/* a warm reboot leaves the chip in whatever power mode it was in; wake it before identifying */
++	if (reset_gpiod && !chipWakeUp())
++		LOGE("chip does not answer at probe\n");
++
+ 	if (!chipIdentifyIT7260(true)) {
+ 		LOGE("chipIdentifyIT7260 FAIL\n");
+ 		ret = gpio_request(RESET_GPIO, "CTP_RST_N");
+@@ -2018,8 +2081,6 @@ MODULE_DEVICE_TABLE(of, IT7260_match_table);
+ 
+ static int IT7260_ts_resume(struct device *dev)
+ {
+-	uint8_t dummy;
+-
+ 	LOGI("Enter ts resume!\n");
+ 	isDriverAvailable = true;
+ 
+@@ -2033,13 +2094,11 @@ static int IT7260_ts_resume(struct device *dev)
+ 	cancel_delayed_work(&gl_ts->touchidle_on_work);
+ 	cancel_delayed_work(&gl_ts->exit_idle_work);
+ 	disable_irq_wake(gl_ts->client->irq);
+-	if (chipInLowPower) {
+-		/* any I2C access wakes the controller from low power mode */
+-		i2cReadNoReadyCheck(BUF_QUERY, &dummy, sizeof(dummy));
++	if (chipWakeUp()) {
+ 		chipInLowPower = false;
++		if (!ChangePalmThreshold(0xA0, 0x00))
++			LOGI("[%d] %s change palm threshold fail.\n", __LINE__, __func__);
+ 	}
+-	if (!ChangePalmThreshold(0xA0, 0x00))
+-		LOGI("[%d] %s change palm threshold fail.\n", __LINE__, __func__);
+ 	isTouchLocked = false;
+ 	hadPalmDown = false;
+ 	last_time_exit_low = jiffies;
+@@ -2049,6 +2108,7 @@ static int IT7260_ts_resume(struct device *dev)
+ static int IT7260_ts_suspend(struct device *dev)
+ {
+ 	static const uint8_t cmdLowPower[] = { CMD_PWR_CTL, 0x00, PWR_CTL_LOW_POWER_MODE};
++	uint8_t query;
+ 	LOGI("Enter ts suspend!\n");
+ 	ret = -1;
+ 	isTouchLocked = true;
+@@ -2063,6 +2123,9 @@ static int IT7260_ts_suspend(struct device *dev)
+ 	}
+ 
+ 	LOGI("[%d] %s chipInLowPower = %d, TP_DLMODE = %d. \n", __LINE__, __func__, chipInLowPower, TP_DLMODE);
++	/* a chip that no longer answers is already in low power mode (touchIdleOnEvt() ran) */
++	if (!chipInLowPower && i2cReadNoReadyCheck(BUF_QUERY, &query, sizeof(query)) != 2)
++		chipInLowPower = true;
+ 	if (!chipInLowPower && !TP_DLMODE) {
+ 		if (!ChangePalmThreshold(0x70,0x00)) {
+ 			LOGI("[%d] %s change palm threshold fail.\n", __LINE__, __func__);

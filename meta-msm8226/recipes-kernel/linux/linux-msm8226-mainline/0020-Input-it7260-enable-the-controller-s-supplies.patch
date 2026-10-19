@@ -1,0 +1,73 @@
+From 426bd68a7d9f99b045c756eb698c73efd72f588b Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Mon, 19 Oct 2026 13:20:49 +0000
+Subject: [PATCH] Input: it7260 - enable the controller's supplies
+
+The IT7260 on the ASUS watches is fed by PMIC rails that the downstream
+kernel simply kept always on (L6, L19 and LVS1, each marked "Touch
+Porting"). On mainline nothing turned L19 and LVS1 on until the EM7184
+sensor hub driver, a module loaded from the rootfs some 15 s into the
+boot, requested them for itself. The touch controller was therefore
+unpowered when this driver probed: chipIdentifyIT7260() failed at every
+boot after 3.5 s of retries, the reset pulse could not help, and touch
+only worked because the hub's supplies happened to power the chip later.
+
+Take "vdd" and "vddio" supplies, enable them before the first I2C access
+and release them on remove. Boards whose DT does not describe the rails
+get the regulator core's dummies and behave as before.
+---
+ drivers/input/touchscreen/it7260_ts_i2c.c | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/drivers/input/touchscreen/it7260_ts_i2c.c b/drivers/input/touchscreen/it7260_ts_i2c.c
+index b8bcb4928..ba447dc6f 100644
+--- a/drivers/input/touchscreen/it7260_ts_i2c.c
++++ b/drivers/input/touchscreen/it7260_ts_i2c.c
+@@ -38,6 +38,7 @@
+ #include <linux/timer.h>
+ #include <linux/gpio.h>
+ #include <linux/gpio/consumer.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/slab.h>
+ //#include <linux/sync.h>
+ #include <linux/proc_fs.h>
+@@ -227,6 +228,11 @@ static char fwVersion[20];
+ static int RESET_GPIO = 0;
+ /* "reset-gpios" from DT (active low); NULL when the DT only carries the legacy "reset" number */
+ static struct gpio_desc *reset_gpiod;
++/* PMIC rails feeding the controller; downstream kept them always on ("Touch Porting") */
++static struct regulator_bulk_data it7260_supplies[] = {
++	{ .supply = "vdd" },
++	{ .supply = "vddio" },
++};
+ static int TP_DLMODE_GPIO_VALUE = 0;
+ static int ret = -1;
+ 
+@@ -1775,6 +1781,19 @@ static int IT7260_ts_probe(struct i2c_client *client)
+ 	gl_ts->client = client;
+ 
+ 	i2c_set_clientdata(client, gl_ts);
++	ret = devm_regulator_bulk_get(&client->dev, ARRAY_SIZE(it7260_supplies), it7260_supplies);
++	if (ret) {
++		LOGE("failed to get supplies: %d\n", ret);
++		goto err_out;
++	}
++	ret = regulator_bulk_enable(ARRAY_SIZE(it7260_supplies), it7260_supplies);
++	if (ret) {
++		LOGE("failed to enable supplies: %d\n", ret);
++		goto err_out;
++	}
++	/* give a freshly powered controller a moment before chipWakeUp() decides it is deaf */
++	msleep(50);
++
+ 	pdata = client->dev.platform_data;
+ 
+ 	if (sysfs_create_group(&(client->dev.kobj), &it7260_attrstatus_group)) {
+@@ -1955,6 +1974,7 @@ static int IT7260_ts_probe(struct i2c_client *client)
+ 
+ static void IT7260_ts_remove(struct i2c_client *client)
+ {
++	regulator_bulk_disable(ARRAY_SIZE(it7260_supplies), it7260_supplies);
+ 	destroy_workqueue(IT7260_wq);
+ 	devicePresent = false;
+ }

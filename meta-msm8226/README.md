@@ -14,7 +14,7 @@ AsteroidOS watches).
 
 | machine | watch | state |
 |---|---|---|
-| sparrow-mainline | ASUS ZenWatch 2 WI501Q | reference device: display, GPU (freedreno), USB console and SSH |
+| sparrow-mainline | ASUS ZenWatch 2 WI501Q | reference device: display, GPU (freedreno), touch, USB console and SSH |
 
 The other msm8226 watches (wren, lenok, bass, anthias, dory, sturgeon, smelt)
 and the MSM8926 nemo follow once their device trees have been tested on
@@ -57,6 +57,15 @@ devices confirm them:
   references after suspend/resume (0015: without it the kernel never
   suspends a second time)
 - GPU: no purge of VRAM carveout objects (0006), 64-bit clock divide (0007)
+- input: IT7260 level-triggered IRQ (0016: with an edge trigger a second
+  packet arriving during the read leaves INT low and touch dies) and resume
+  out of the tap-only "ambient" mode (0017: after the first suspend the UI
+  only ever got taps); the controller is deaf on I2C once in low power mode
+  and only a touch or a reset wakes it, so the driver pulses the reset line
+  (DT `reset-gpios`, 0019) on resume and at probe instead of stalling 30 s
+  on a NACKing chip (0018); its rails L19/LVS1 were left off by the
+  bootloader, so the driver enables vdd/vddio itself and the sparrow DT
+  names them (0020, 0021)
 - cpuidle: the cores only WFI. A `qcom,idle-state-spc` idle state copied
   from msm8974 hangs sparrow hard (no USB, no panic, no warm reset) within
   seconds of boot, so it is not in the tree; power collapse needs debugging

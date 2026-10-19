@@ -1,0 +1,52 @@
+From ac6c28fd37f316c6bc4a2146f37bca7a00aca461 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:30:44 +0000
+Subject: [PATCH] Input: it7260 - leave the tap-only low power mode on resume
+
+Suspend puts the driver into its "ambient" mode where finger movement is
+ignored and only taps wake the system. Downstream left that mode from the
+ASUS display-mode notifier, which does not exist here, so after the first
+suspend the UI only ever received taps: no scrolling, no swipes. Undo the
+suspend-time setup in resume: clear the low power flags, cancel the idle
+works, drop the wake irq, wake the chip with an I2C query and restore the
+palm threshold.
+---
+ drivers/input/touchscreen/it7260_ts_i2c.c | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/drivers/input/touchscreen/it7260_ts_i2c.c b/drivers/input/touchscreen/it7260_ts_i2c.c
+index da5cb0060..7200e3cf5 100644
+--- a/drivers/input/touchscreen/it7260_ts_i2c.c
++++ b/drivers/input/touchscreen/it7260_ts_i2c.c
+@@ -2018,8 +2018,31 @@ MODULE_DEVICE_TABLE(of, IT7260_match_table);
+ 
+ static int IT7260_ts_resume(struct device *dev)
+ {
++	uint8_t dummy;
++
+ 	LOGI("Enter ts resume!\n");
+ 	isDriverAvailable = true;
++
++	/*
++	 * Leave the tap-to-wake ("ambient") mode entered in suspend. Downstream
++	 * relied on the ASUS display-mode notifier to do this; without it the
++	 * driver stayed in ambient mode forever after the first suspend and
++	 * only ever reported taps (no finger movement).
++	 */
++	driverInLowPower = false;
++	cancel_delayed_work(&gl_ts->touchidle_on_work);
++	cancel_delayed_work(&gl_ts->exit_idle_work);
++	disable_irq_wake(gl_ts->client->irq);
++	if (chipInLowPower) {
++		/* any I2C access wakes the controller from low power mode */
++		i2cReadNoReadyCheck(BUF_QUERY, &dummy, sizeof(dummy));
++		chipInLowPower = false;
++	}
++	if (!ChangePalmThreshold(0xA0, 0x00))
++		LOGI("[%d] %s change palm threshold fail.\n", __LINE__, __func__);
++	isTouchLocked = false;
++	hadPalmDown = false;
++	last_time_exit_low = jiffies;
+ 	return 0;
+ }
+ 

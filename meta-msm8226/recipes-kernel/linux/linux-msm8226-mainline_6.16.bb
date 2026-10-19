@@ -29,6 +29,12 @@ SRC_URI = "git://github.com/z3ntu/linux;branch=qcom-msm8226-6.16.y-tmp;protocol=
     file://0013-ARM-dts-qcom-apq8026-asus-sparrow-route-the-panel-TE.patch \
     file://0014-drm-panel-asus-sparrow-rm69032-link-rate-brightness-.patch \
     file://0015-drm-msm-mdp5-drop-stale-hwpipe-references-left-behin.patch \
+    file://0016-Input-it7260-use-a-level-triggered-interrupt-on-the-.patch \
+    file://0017-Input-it7260-leave-the-tap-only-low-power-mode-on-re.patch \
+    file://0018-Input-it7260-reset-the-controller-to-leave-low-power.patch \
+    file://0019-ARM-dts-qcom-apq8026-asus-sparrow-Describe-the-IT726.patch \
+    file://0020-Input-it7260-enable-the-controller-s-supplies.patch \
+    file://0021-ARM-dts-qcom-apq8026-asus-sparrow-Describe-the-IT726.patch \
     file://defconfig \
 "
 SRCREV = "c25e1f61d37c81128319f8c2a3321332cac2aa85"

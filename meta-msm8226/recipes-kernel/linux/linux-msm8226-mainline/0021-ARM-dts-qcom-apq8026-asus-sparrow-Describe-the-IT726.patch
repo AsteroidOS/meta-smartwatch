@@ -1,0 +1,27 @@
+From c8335f659a65f49d224218964026a1a9e56fa4bd Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Mon, 19 Oct 2026 13:20:49 +0000
+Subject: [PATCH] ARM: dts: qcom: apq8026-asus-sparrow: Describe the IT7260
+ supplies
+
+L19 (2.85 V) and LVS1 feed the touch controller; the downstream kernel
+kept them always on for it ("Touch Porting"), here the it7260 driver
+enables them itself so the chip is powered at probe instead of only once
+the sensor hub happens to request the same rails.
+---
+ arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+index 06533f197..d7d27d0d7 100644
+--- a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
++++ b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+@@ -82,6 +82,8 @@ IT7260@46 {
+ 		interrupt-parent = <&tlmm>;
+ 		interrupts = <17 IRQ_TYPE_LEVEL_LOW>;
+ 		reset-gpios = <&tlmm 16 GPIO_ACTIVE_LOW>;
++		vdd-supply = <&pm8226_l19>;
++		vddio-supply = <&pm8226_lvs1>;
+ 	};
+ };
+ 

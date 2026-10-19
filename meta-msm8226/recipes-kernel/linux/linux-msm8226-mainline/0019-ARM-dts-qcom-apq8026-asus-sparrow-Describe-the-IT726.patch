@@ -1,0 +1,29 @@
+From 76e196513f6350cf1c6c0efbee6aa19a83219880 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Mon, 19 Oct 2026 13:16:32 +0000
+Subject: [PATCH] ARM: dts: qcom: apq8026-asus-sparrow: Describe the IT7260
+ reset line as a GPIO
+
+The ZenWatch 2 device tree carries the touch controller's reset line as a
+bare "reset = <16>" number. The it7260 driver fed that to gpio_request(),
+which on a kernel with a dynamically numbered TLMM (base 512) requests
+the wrong line and fails at probe. Describe it as "reset-gpios" on TLMM
+GPIO 16, active low, which the driver now uses to wake the controller
+from its low power mode on resume.
+---
+ arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+index 8720c48f0..06533f197 100644
+--- a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
++++ b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+@@ -81,7 +81,7 @@ IT7260@46 {
+ 		reg = <0x46>;
+ 		interrupt-parent = <&tlmm>;
+ 		interrupts = <17 IRQ_TYPE_LEVEL_LOW>;
+-		reset = <16>;
++		reset-gpios = <&tlmm 16 GPIO_ACTIVE_LOW>;
+ 	};
+ };
+ 
