@@ -14,7 +14,7 @@ AsteroidOS watches).
 
 | machine | watch | state |
 |---|---|---|
-| sparrow-mainline | ASUS ZenWatch 2 WI501Q | reference device: display, GPU (freedreno), touch, USB console and SSH |
+| sparrow-mainline | ASUS ZenWatch 2 WI501Q | reference device: display, GPU (freedreno), touch, WLAN, BT, ADSP, USB console and SSH |
 
 The other msm8226 watches (wren, lenok, bass, anthias, dory, sturgeon, smelt)
 and the MSM8926 nemo follow once their device trees have been tested on
@@ -30,6 +30,8 @@ hardware.
        INITRAMFS_SDCARD_PARTITION = "mmcblk0pNN"   # the userdata partition
        KMS_OUTPUT_MODE = "320x320"                  # panel resolution
 
+       MACHINE_ESSENTIAL_EXTRA_RDEPENDS += "<device>-firmware"
+
    `MACHINE_DISPLAY_ROUND` and friends work as on the hybris machines.
    `MKBOOTIMG_ARGS` defaults to the usual msm8226 offsets; override if the
    stock boot.img differs.
@@ -38,6 +40,12 @@ hardware.
    recipe. Panel drivers are generated from the downstream DTS with
    linux-mdss-dsi-panel-driver-generator and live in
    `drivers/gpu/drm/panel/msm8226-generated/`.
+
+3. Ship the WiFi/BT (brcmfmac43430 + .hcd) and ADSP firmware from the stock
+   /system image as `<device>-firmware` (see meta-sparrow for an example).
+   hci_uart and the ADSP remoteproc are modules because they request their
+   firmware at probe time; built in, that happens in the initramfs where
+   /lib/firmware is empty.
 
 Machine overrides: every mainline machine gets the `msm8226-mainline`
 override, which the bbappends in this layer key on.
@@ -66,6 +74,11 @@ devices confirm them:
   on a NACKing chip (0018); its rails L19/LVS1 were left off by the
   bootloader, so the driver enables vdd/vddio itself and the sparrow DT
   names them (0020, 0021)
+- WLAN: sparrow uses in-band SDIO interrupts, no host-wake GPIO (0022: with
+  the bogus host-wake line brcmfmac disabled the in-band interrupt and the
+  dongle never answered), and the card stays powered in suspend (0023:
+  otherwise the firmware is lost and brcmfmac is dead after the first
+  resume)
 - cpuidle: the cores only WFI. A `qcom,idle-state-spc` idle state copied
   from msm8974 hangs sparrow hard (no USB, no panic, no warm reset) within
   seconds of boot, so it is not in the tree; power collapse needs debugging

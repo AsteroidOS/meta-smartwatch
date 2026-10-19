@@ -1,0 +1,29 @@
+From 0de0f6b97a2b027d39526b0fd953f4360992b4ec Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 09:32:10 +0000
+Subject: [PATCH] ARM: dts: qcom: apq8026-asus-sparrow: keep the WLAN SDIO card
+ powered in suspend
+
+Without keep-power-in-suspend the MMC core cuts the card's power when the
+system suspends, the BCM43430 loses its firmware and brcmfmac is dead
+after resume ("brcmf_sdio_bus_sleep: error while changing bus sleep state
+-110", "failed backplane access over SDIO, halting operation") until the
+next reboot. Keep the card powered like the downstream kernel does.
+---
+ arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+index ccc6ab506..10f9d6080 100644
+--- a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
++++ b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+@@ -308,6 +308,9 @@ &sdhc_1 {
+ &sdhc_3 {
+ 	status = "okay";
+ 
++	/* the WLAN firmware must survive system suspend */
++	keep-power-in-suspend;
++
+ 	max-frequency = <100000000>;
+ 	non-removable;
+ 

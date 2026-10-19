@@ -1,0 +1,58 @@
+From 2a69e469ee4b047b030972ed71eb34bbf5e2f7bc Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 09:07:22 +0000
+Subject: [PATCH] ARM: dts: qcom: apq8026-asus-sparrow: use in-band SDIO
+ interrupts for WLAN
+
+brcmfmac never got past its first control message on the ZenWatch 2
+("brcmf_sdio_bus_rxctl: resumed on timeout", "dongle is not responding:
+err=-110"): with a host-wake interrupt declared it disables the in-band
+SDIO interrupt and waits for gpio46, which is not wired to the BCM43430
+on this board. The downstream DT's "wlan_oob_irq" is gpio41, the SDIO
+DAT1 line itself, i.e. the dongle only has the standard in-band interrupt.
+Drop the bogus host-wake interrupt and its pinctrl state.
+---
+ .../dts/qcom/qcom-apq8026-asus-sparrow.dts    | 20 +++++++------------
+ 1 file changed, 7 insertions(+), 13 deletions(-)
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+index d7d27d0d7..ccc6ab506 100644
+--- a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
++++ b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+@@ -317,15 +317,16 @@ &sdhc_3 {
+ 	#address-cells = <1>;
+ 	#size-cells = <0>;
+ 
++	/*
++	 * No dedicated host-wake line: the downstream DT's "wlan_oob_irq" is
++	 * gpio41, i.e. the SDIO DAT1 pin itself, so the dongle signals the host
++	 * with plain in-band SDIO interrupts. With gpio46 declared as host-wake
++	 * brcmfmac waited for an interrupt that never came ("dongle is not
++	 * responding: err=-110").
++	 */
+ 	wifi@1 {
+ 		compatible = "brcm,bcm43430a1-fmac", "brcm,bcm4329-fmac";
+ 		reg = <1>;
+-
+-		interrupts-extended = <&tlmm 46 IRQ_TYPE_EDGE_RISING>; // IORESOURCE_IRQ_HIGHEDGE in arch/arm/mach-msm/board_wifi_bcm.c
+-		interrupt-names = "host-wake";
+-
+-		pinctrl-names = "default";
+-		pinctrl-0 = <&wlan_hostwake_default_state>;
+ 	};
+ };
+ 
+@@ -363,13 +364,6 @@ bluetooth_default_state: bluetooth-default-state {
+ 		bias-disable;
+ 	};
+ 
+-	wlan_hostwake_default_state: wlan-hostwake-default-state {
+-		pins = "gpio46";
+-		function = "gpio";
+-		drive-strength = <2>;
+-		bias-disable;
+-	};
+-
+ 	wlan_regulator_default_state: wlan-regulator-default-state {
+ 		pins = "gpio35";
+ 		function = "gpio";
