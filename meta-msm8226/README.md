@@ -14,7 +14,7 @@ AsteroidOS watches).
 
 | machine | watch | state |
 |---|---|---|
-| sparrow-mainline | ASUS ZenWatch 2 WI501Q | reference device: display, GPU (freedreno), touch, WLAN, BT, ADSP, battery gauge and charger, sensor hub (accelerometer, gyroscope, steps, tilt-to-wake), USB console and SSH |
+| sparrow-mainline | ASUS ZenWatch 2 WI501Q | reference device: display, GPU (freedreno), touch, WLAN, BT, ADSP, battery gauge and charger, sensor hub (accelerometer, gyroscope, steps, tilt-to-wake), vibration, USB console and SSH |
 
 The other msm8226 watches (wren, lenok, bass, anthias, dory, sturgeon, smelt)
 and the MSM8926 nemo follow once their device trees have been tested on
@@ -173,6 +173,9 @@ with `fastboot boot` images from a working kernel; crashes after boot
 - `usb-moded`: developer mode over CDC ECM (works with macOS and Linux
   hosts without a driver) on the shared configfs stack, cable state forced
   to connected until charger detection is wired up.
+- `ngfd`: the PMIC vibrator is an FF_RUMBLE-only ff-memless device, so
+  `50-ffmemless.ini` redefines every effect as a rumble (periodic effects
+  would be rejected) and the droid-vibrator plugin is dropped.
 - `sensorfw`: `primaryuse.conf` points the accelerometer, gyroscope and
   magnetometer adaptors at the IIO device `sentral` (iiosensorsadaptor).
   No IIO adaptor exists yet for the step counter. Tilt-to-wake does not go
