@@ -37,6 +37,9 @@ SRC_URI = "git://github.com/z3ntu/linux;branch=qcom-msm8226-6.16.y-tmp;protocol=
     file://0021-ARM-dts-qcom-apq8026-asus-sparrow-Describe-the-IT726.patch \
     file://0022-ARM-dts-qcom-apq8026-asus-sparrow-use-in-band-SDIO-i.patch \
     file://0023-ARM-dts-qcom-apq8026-asus-sparrow-keep-the-WLAN-SDIO.patch \
+    file://0024-ARM-dts-qcom-apq8026-asus-sparrow-Reserve-a-ramoops-.patch \
+    file://0025-Input-pm8941-pwrkey-pre-arm-the-warm-reset-at-probe-.patch \
+    file://0026-power-reset-qcom-pon-log-the-power-on-and-reset-reas.patch \
     file://defconfig \
 "
 SRCREV = "c25e1f61d37c81128319f8c2a3321332cac2aa85"

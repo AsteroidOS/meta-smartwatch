@@ -1,0 +1,68 @@
+From 68a83a8afe7680f909bd9d38e6fddf8ae0a43692 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Sat, 17 Oct 2026 12:17:47 +0000
+Subject: [PATCH] power: reset: qcom-pon: log the power-on and reset reasons
+
+Print the PON_REASON1, WARM_RESET_REASON1, POFF_REASON1/2 and the
+configured PS_HOLD reset type at probe. On a device whose only console is
+a USB gadget this is the one place that says whether the previous life
+ended in a warm PS_HOLD reset (ramoops intact), a hard reset, a PMIC
+watchdog or a power key, and what kind of reset the bootloader left armed.
+
+Signed-off-by: Florent Revest <revestflo@gmail.com>
+---
+ drivers/power/reset/qcom-pon.c | 27 +++++++++++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/drivers/power/reset/qcom-pon.c b/drivers/power/reset/qcom-pon.c
+index 1344b361a..3087d281b 100644
+--- a/drivers/power/reset/qcom-pon.c
++++ b/drivers/power/reset/qcom-pon.c
+@@ -13,6 +13,11 @@
+ #include <linux/regmap.h>
+ 
+ #define PON_SOFT_RB_SPARE		0x8f
++#define PON_PON_REASON1			0x08
++#define PON_WARM_RESET_REASON1		0x0a
++#define PON_POFF_REASON1		0x0c
++#define PON_POFF_REASON2		0x0d
++#define PON_PS_HOLD_RST_CTL		0x5a
+ 
+ #define GEN1_REASON_SHIFT		2
+ #define GEN2_REASON_SHIFT		1
+@@ -44,6 +49,26 @@ static int pm8916_reboot_mode_write(struct reboot_mode_driver *reboot,
+ 	return ret;
+ }
+ 
++/*
++ * Log why the PMIC powered on and how it last reset: the first thing to
++ * look at when a watch comes back from an unexplained reboot.
++ */
++static void pm8916_pon_log_reasons(struct pm8916_pon *pon)
++{
++	unsigned int pon_reason, warm_reason, poff1, poff2, ps_hold;
++
++	if (regmap_read(pon->regmap, pon->baseaddr + PON_PON_REASON1, &pon_reason) ||
++	    regmap_read(pon->regmap, pon->baseaddr + PON_WARM_RESET_REASON1, &warm_reason) ||
++	    regmap_read(pon->regmap, pon->baseaddr + PON_POFF_REASON1, &poff1) ||
++	    regmap_read(pon->regmap, pon->baseaddr + PON_POFF_REASON2, &poff2) ||
++	    regmap_read(pon->regmap, pon->baseaddr + PON_PS_HOLD_RST_CTL, &ps_hold))
++		return;
++
++	dev_info(pon->dev,
++		 "PON reason 0x%02x, warm reset reason 0x%02x, power-off reasons 0x%02x/0x%02x, PS_HOLD reset type 0x%x\n",
++		 pon_reason, warm_reason, poff1, poff2, ps_hold & 0xf);
++}
++
+ static int pm8916_pon_probe(struct platform_device *pdev)
+ {
+ 	struct pm8916_pon *pon;
+@@ -69,6 +94,8 @@ static int pm8916_pon_probe(struct platform_device *pdev)
+ 
+ 	reason_shift = (long)of_device_get_match_data(&pdev->dev);
+ 
++	pm8916_pon_log_reasons(pon);
++
+ 	if (reason_shift != NO_REASON_SHIFT) {
+ 		pon->reboot_mode.dev = &pdev->dev;
+ 		pon->reason_shift = reason_shift;

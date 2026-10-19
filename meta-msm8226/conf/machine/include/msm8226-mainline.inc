@@ -44,7 +44,12 @@ MKBOOTIMG_ARGS ?= "--base 0x00000000 --kernel_offset 0x00008000 --ramdisk_offset
 # IOMMU") and takes the whole DRM device (and the display) down with it. The
 # GPU then uses the VRAM carveout, like the downstream kernels did.
 # console=ttyGS0: kernel messages on the USB ACM port (bring-up aid, see defconfig)
-MSM8226_CMDLINE_BASE = "msm.allow_vram_carveout=1 console=ttyGS0,115200"
+# reboot=warm: the PMIC PS_HOLD reset keeps DDR and IMEM, so `reboot bootloader`
+# reaches lk2nd/LK fastboot (IMEM reboot-mode cookie) and the ramoops console
+# log of a crashed kernel survives into the next boot (see the README).
+# panic=10: a panicking kernel reboots instead of sitting dark (the only
+# console is the USB gadget, which does not exist before userspace).
+MSM8226_CMDLINE_BASE = "msm.allow_vram_carveout=1 console=ttyGS0,115200 reboot=warm panic=10"
 MKBOOTIMG_CMDLINE ?= "${MSM8226_CMDLINE_BASE}"
 
 # Consumed by the bbappends in meta-msm8226

@@ -79,6 +79,9 @@ devices confirm them:
   dongle never answered), and the card stays powered in suspend (0023:
   otherwise the firmware is lost and brcmfmac is dead after the first
   resume)
+- crash logs / remote reboot: ramoops region in the sparrow DT (0024), warm
+  reset armed at boot with `reboot=warm` (0025), PON reason log (0026); see
+  below
 - cpuidle: the cores only WFI. A `qcom,idle-state-spc` idle state copied
   from msm8974 hangs sparrow hard (no USB, no panic, no warm reset) within
   seconds of boot, so it is not in the tree; power collapse needs debugging
@@ -99,13 +102,54 @@ ACM port once usb-moded has created it, and `systemd-serialgetty` logs root
 in on that port without a password (bring-up aid, to be dropped or gated on
 a developer-mode setting before these machines ship).
 
+### Crash logs and remote reboots
+
+A kernel that dies during boot is silent, so `MSM8226_CMDLINE_BASE` in
+`msm8226-mainline.inc` carries:
+
+- `reboot=warm`: the PMIC PS_HOLD reset keeps DDR and IMEM. That makes
+  `systemctl reboot --reboot-argument=bootloader` land in lk2nd/LK fastboot
+  (IMEM reboot-mode cookie, already described in `qcom-msm8226.dtsi`), so a
+  test kernel can be `fastboot boot`ed from the desk without touching the
+  watch; patch 0025 arms the same reset type at pwrkey probe so a panic
+  (`emergency_restart()` skips the reboot notifiers) resets the same way.
+- `panic=10`: a crashed kernel reboots instead of sitting dark. The persisted
+  kernel in the boot partition must therefore be a known-good one (test new
+  kernels with `fastboot boot` first), or a crash becomes a reboot loop.
+- a `ramoops` reserved-memory region (patch 0024, last MiB of RAM) with
+  `CONFIG_PSTORE_RAM`: the console log and oops of the previous boot come
+  back as `console-ramoops-0`, `dmesg-ramoops-0` and `pmsg-ramoops-0`.
+  systemd built with its `pstore` PACKAGECONFIG (meta-asteroid) mounts
+  `/sys/fs/pstore` and archives the records under
+  `/var/lib/systemd/pstore/` at every boot. The bootloader adds `quiet` to
+  the command line, so the console zone only holds warnings and errors
+  unless the log level is raised.
+- patch 0026 logs the PMIC's power-on, warm-reset and power-off reasons at
+  boot: the one place that says whether the previous life ended in a warm
+  reset (ramoops intact), a hard reset, a watchdog bite, a power key hold
+  or an under-voltage power-off.
+- `systemd-conf`: `10-hw-watchdog.conf` makes systemd pet the APSS watchdog
+  (`RuntimeWatchdogSec=30`), so a hung kernel resets into lk2nd (and leaves a
+  ramoops record) instead of staying dark until a 10 s power-key hold. The
+  qcom-wdt driver stops the watchdog across suspend.
+
+Limits: a kernel that died in a PMIC child driver probe left nothing in
+ramoops because the PMIC performed a power-off rather than the armed warm
+reset, so RAM was lost. Probe-time crashes are therefore still best bisected
+with `fastboot boot` images from a working kernel; crashes after boot
+(tested with `echo c > /proc/sysrq-trigger`) do leave all three records.
+
 ## Userspace bits
 
 - `asteroid-launcher-configs`: eglfs_kms setup (`20-device.conf`, `kms.json`
   from `KMS_OUTPUT_NAME`/`KMS_OUTPUT_MODE`); `QT_QPA_EGLFS_DISABLE_INPUT=1`
   because the launcher already loads evdevtouch.
 - `mce`: no ALS filter module (there is no ambient light sensor; with the
-  module loaded mce dims the display to 7/255).
+  module loaded mce dims the display to 7/255);
+  `61-autosuspend-policy-msm8226.conf` sets the autosuspend policy to
+  "disabled while charging" (3) so a watch on its charger stays reachable
+  over USB/WiFi while s2idle is being brought up (builtin-gconf only reads
+  `/etc/mce/[0-9][0-9]*.conf` overrides).
 - `mesa`: gallium freedreno for the Adreno 305, built with
   `-Dlegacy-wayland=bind-wayland-display` because the Qt wayland compositor
   shares client buffers through wl_drm (without it every app silently

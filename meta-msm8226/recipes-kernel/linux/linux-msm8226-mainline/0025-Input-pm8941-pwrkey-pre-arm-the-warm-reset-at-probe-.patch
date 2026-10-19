@@ -1,0 +1,111 @@
+From 42815b86d9d19793f5901da7881023e3b581b4c5 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Sat, 17 Oct 2026 10:48:27 +0000
+Subject: [PATCH] Input: pm8941-pwrkey - pre-arm the warm reset at probe with
+ reboot=warm
+
+The reboot notifier picks the PS_HOLD reset type (warm when reboot=warm,
+hard otherwise) but a kernel panic goes through emergency_restart(),
+which skips the reboot notifiers, so the PMIC performs whatever reset the
+bootloader left configured. On the APQ8026 watches that is a hard reset,
+which clears the IMEM reboot-mode cookie and the DDR, so a crash leaves
+no ramoops record behind and can never land in the bootloader.
+
+Factor the register sequence out of the notifier and, when the user asked
+for warm resets on the command line, program it at probe time so that a
+panic resets the same way a reboot does.
+
+Signed-off-by: Florent Revest <revestflo@gmail.com>
+---
+ drivers/input/misc/pm8941-pwrkey.c | 55 +++++++++++++++++++-----------
+ 1 file changed, 36 insertions(+), 19 deletions(-)
+
+diff --git a/drivers/input/misc/pm8941-pwrkey.c b/drivers/input/misc/pm8941-pwrkey.c
+index d952c16f2..f68947f44 100644
+--- a/drivers/input/misc/pm8941-pwrkey.c
++++ b/drivers/input/misc/pm8941-pwrkey.c
+@@ -83,13 +83,10 @@ struct pm8941_pwrkey {
+ 	const struct pm8941_data *data;
+ };
+ 
+-static int pm8941_reboot_notify(struct notifier_block *nb,
+-				unsigned long code, void *unused)
++static void pm8941_pwrkey_ps_hold_configure(struct pm8941_pwrkey *pwrkey,
++					    unsigned int reset_type)
+ {
+-	struct pm8941_pwrkey *pwrkey = container_of(nb, struct pm8941_pwrkey,
+-						    reboot_notifier);
+ 	unsigned int enable_reg;
+-	unsigned int reset_type;
+ 	int error;
+ 
+ 	/* PMICs with revision 0 have the enable bit in same register as ctrl */
+@@ -113,20 +110,6 @@ static int pm8941_reboot_notify(struct notifier_block *nb,
+ 	 */
+ 	usleep_range(100, 1000);
+ 
+-	switch (code) {
+-	case SYS_HALT:
+-	case SYS_POWER_OFF:
+-		reset_type = PON_PS_HOLD_TYPE_SHUTDOWN;
+-		break;
+-	case SYS_RESTART:
+-	default:
+-		if (reboot_mode == REBOOT_WARM)
+-			reset_type = PON_PS_HOLD_TYPE_WARM_RESET;
+-		else
+-			reset_type = PON_PS_HOLD_TYPE_HARD_RESET;
+-		break;
+-	}
+-
+ 	error = regmap_update_bits(pwrkey->regmap,
+ 				   pwrkey->baseaddr + PON_PS_HOLD_RST_CTL,
+ 				   PON_PS_HOLD_TYPE_MASK,
+@@ -141,6 +124,30 @@ static int pm8941_reboot_notify(struct notifier_block *nb,
+ 				   PON_PS_HOLD_ENABLE);
+ 	if (error)
+ 		dev_err(pwrkey->dev, "unable to re-set enable: %d\n", error);
++}
++
++static int pm8941_reboot_notify(struct notifier_block *nb,
++				unsigned long code, void *unused)
++{
++	struct pm8941_pwrkey *pwrkey = container_of(nb, struct pm8941_pwrkey,
++						    reboot_notifier);
++	unsigned int reset_type;
++
++	switch (code) {
++	case SYS_HALT:
++	case SYS_POWER_OFF:
++		reset_type = PON_PS_HOLD_TYPE_SHUTDOWN;
++		break;
++	case SYS_RESTART:
++	default:
++		if (reboot_mode == REBOOT_WARM)
++			reset_type = PON_PS_HOLD_TYPE_WARM_RESET;
++		else
++			reset_type = PON_PS_HOLD_TYPE_HARD_RESET;
++		break;
++	}
++
++	pm8941_pwrkey_ps_hold_configure(pwrkey, reset_type);
+ 
+ 	return NOTIFY_DONE;
+ }
+@@ -393,6 +400,16 @@ static int pm8941_pwrkey_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	if (pwrkey->data->supports_ps_hold_poff_config) {
++		/*
++		 * A panic restarts through emergency_restart(), which does not
++		 * run the reboot notifiers: with reboot=warm configure the
++		 * PS_HOLD reset now so that a crash also keeps the ramoops
++		 * region and the IMEM reboot-mode cookie intact.
++		 */
++		if (reboot_mode == REBOOT_WARM)
++			pm8941_pwrkey_ps_hold_configure(pwrkey,
++						PON_PS_HOLD_TYPE_WARM_RESET);
++
+ 		pwrkey->reboot_notifier.notifier_call = pm8941_reboot_notify;
+ 		error = register_reboot_notifier(&pwrkey->reboot_notifier);
+ 		if (error) {

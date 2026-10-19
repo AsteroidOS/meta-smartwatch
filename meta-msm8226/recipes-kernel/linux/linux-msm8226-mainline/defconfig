@@ -398,3 +398,9 @@ CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=y
 # empty (BT then runs on the ROM firmware with a dummy address, the ADSP never
 # boots). As modules they probe from the rootfs.
 # (CONFIG_BT_HCIUART and CONFIG_QCOM_Q6V5_* above are =m for that reason.)
+# pstore/ramoops: crash console logs survive a reset (the ramoops region is in
+# the sparrow DT; the USB console does not exist before userspace)
+CONFIG_PSTORE=y
+CONFIG_PSTORE_RAM=y
+CONFIG_PSTORE_CONSOLE=y
+CONFIG_PSTORE_PMSG=y

@@ -1,0 +1,36 @@
+From 185a57a2791dc580668c84cb90f0d83ee52d48d7 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Sat, 17 Oct 2026 10:42:33 +0000
+Subject: [PATCH] ARM: dts: qcom: apq8026-asus-sparrow: Reserve a ramoops
+ region
+
+The ZenWatch 2 has 512 MiB of RAM ending at 0x20000000. Reserve the last
+MiB for ramoops so that a kernel panic or hang during bring-up leaves its
+console log in /sys/fs/pstore for the next boot, since the only console on
+this device is the USB gadget, which does not exist before userspace
+brings it up.
+
+Signed-off-by: Florent Revest <revestflo@gmail.com>
+---
+ arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+index 10f9d6080..44ec4303f 100644
+--- a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
++++ b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+@@ -51,6 +51,14 @@ modem_efs_region: modem-efs@7f00000 {
+ 			reg = <0x7f00000 0x100000>;
+ 			no-map;
+ 		};
++
++		ramoops@1ff00000 {
++			compatible = "ramoops";
++			reg = <0x1ff00000 0x100000>;
++			record-size = <0x10000>;
++			console-size = <0x80000>;
++			pmsg-size = <0x20000>;
++		};
+ 	};
+ 
+ 	vreg_wlan: wlan-regulator {
