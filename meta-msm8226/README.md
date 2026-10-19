@@ -14,7 +14,7 @@ AsteroidOS watches).
 
 | machine | watch | state |
 |---|---|---|
-| sparrow-mainline | ASUS ZenWatch 2 WI501Q | reference device: display, GPU (freedreno), touch, WLAN, BT, ADSP, USB console and SSH |
+| sparrow-mainline | ASUS ZenWatch 2 WI501Q | reference device: display, GPU (freedreno), touch, WLAN, BT, ADSP, battery gauge and charger, USB console and SSH |
 
 The other msm8226 watches (wren, lenok, bass, anthias, dory, sturgeon, smelt)
 and the MSM8926 nemo follow once their device trees have been tested on
@@ -82,6 +82,14 @@ devices confirm them:
 - crash logs / remote reboot: ramoops region in the sparrow DT (0024), warm
   reset armed at boot with `reboot=warm` (0025), PON reason log (0026); see
   below
+- battery: VBAT_SNS scaling in the PMIC ADC (0028) and an OCV-table capacity
+  in generic-adc-battery (0029, 0030); the sparrow DT describes the cell
+  (0027) since the PM8226 coulomb counter has no mainline driver
+- charging: generic-adc-battery takes the status the SMBB charger reports
+  (0031) so mce sees Charging/Full; the PM8226 IADC driver reported the
+  battery current in amperes (always 0) and wrapped discharge currents
+  (0032), sparrow feeds its external 10 mOhm sense channel to the fuel
+  gauge as current_now (0033)
 - cpuidle: the cores only WFI. A `qcom,idle-state-spc` idle state copied
   from msm8974 hangs sparrow hard (no USB, no panic, no warm reset) within
   seconds of boot, so it is not in the tree; power collapse needs debugging
@@ -145,7 +153,9 @@ with `fastboot boot` images from a working kernel; crashes after boot
   from `KMS_OUTPUT_NAME`/`KMS_OUTPUT_MODE`); `QT_QPA_EGLFS_DISABLE_INPUT=1`
   because the launcher already loads evdevtouch.
 - `mce`: no ALS filter module (there is no ambient light sensor; with the
-  module loaded mce dims the display to 7/255);
+  module loaded mce dims the display to 7/255); `60-battery-udev-msm8226.ini`
+  hides the status-only `smbb-bif` battery device so the level comes from the
+  voltage-based `fuel-gauge` device;
   `61-autosuspend-policy-msm8226.conf` sets the autosuspend policy to
   "disabled while charging" (3) so a watch on its charger stays reachable
   over USB/WiFi while s2idle is being brought up (builtin-gconf only reads

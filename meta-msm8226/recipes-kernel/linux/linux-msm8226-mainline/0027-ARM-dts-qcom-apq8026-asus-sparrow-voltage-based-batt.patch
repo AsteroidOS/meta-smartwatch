@@ -1,0 +1,75 @@
+From 35ca4e8fd7c869bfe5dd8f79290d5f4c69ea6e07 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 08:40:34 +0000
+Subject: [PATCH] ARM: dts: qcom: apq8026-asus-sparrow: voltage-based battery
+ gauge
+
+The PM8226 coulomb counter (BMS) has no mainline driver, so nothing
+reports the charge level. Expose the VBAT_SNS VADC channel and describe
+the ZenWatch 2's 400 mAh C11N1502 cell as a simple-battery with the 25 C
+column of the downstream OCV lookup table, read by the generic adc-battery
+driver; userspace then gets voltage and an OCV-based capacity.
+---
+ arch/arm/boot/dts/qcom/pm8226.dtsi            |  5 +++
+ .../dts/qcom/qcom-apq8026-asus-sparrow.dts    | 32 +++++++++++++++++++
+ 2 files changed, 37 insertions(+)
+
+diff --git a/arch/arm/boot/dts/qcom/pm8226.dtsi b/arch/arm/boot/dts/qcom/pm8226.dtsi
+index 41b66d15f..44689b3da 100644
+--- a/arch/arm/boot/dts/qcom/pm8226.dtsi
++++ b/arch/arm/boot/dts/qcom/pm8226.dtsi
+@@ -104,6 +104,11 @@ pm8226_vadc: adc@3100 {
+ 			#size-cells = <0>;
+ 			#io-channel-cells = <1>;
+ 
++			channel@6 {
++				reg = <VADC_VBAT_SNS>;
++				qcom,pre-scaling = <1 3>;
++				label = "vbat_sns";
++			};
+ 			channel@7 {
+ 				reg = <VADC_VSYS>;
+ 				qcom,pre-scaling = <1 3>;
+diff --git a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+index 44ec4303f..fa5dea40c 100644
+--- a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
++++ b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+@@ -17,6 +17,38 @@ / {
+ 	qcom,msm-id = <199 0x20000>;
+ 	qcom,board-id = <8 3005>;
+ 
++	/*
++	 * C11N1502 400 mAh cell. The PM8226 coulomb counter (BMS) has no mainline
++	 * driver, so the charge level is estimated from the battery voltage with
++	 * the 25 C column of the downstream pc-temp-ocv-lut.
++	 */
++	battery: battery {
++		compatible = "simple-battery";
++		charge-full-design-microamp-hours = <400000>;
++		voltage-min-design-microvolt = <3400000>;
++		voltage-max-design-microvolt = <4400000>;
++		ocv-capacity-celsius = <25>;
++		ocv-capacity-table-0 = <4384000 100>, <4318000 95>, <4258000 90>,
++				       <4202000 85>, <4147000 80>, <4094000 75>,
++				       <4052000 70>, <3980000 65>, <3944000 60>,
++				       <3897000 55>, <3862000 50>, <3834000 45>,
++				       <3814000 40>, <3794000 35>, <3777000 30>,
++				       <3758000 25>, <3736000 20>, <3713000 16>,
++				       <3694000 13>, <3690000 11>, <3689000 10>,
++				       <3688000 9>, <3684000 8>, <3674000 7>,
++				       <3649000 6>, <3608000 5>, <3560000 4>,
++				       <3500000 3>, <3418000 2>, <3283000 1>,
++				       <3000000 0>;
++	};
++
++	fuel-gauge {
++		compatible = "adc-battery";
++		io-channels = <&pm8226_vadc VADC_VBAT_SNS>;
++		io-channel-names = "voltage";
++		power-supplies = <&smbb>;
++		monitored-battery = <&battery>;
++	};
++
+ 	aliases {
+ 		/*
+ 		 * sdhc_1 (eMMC) and sdhc_2 (SDIO WLAN) probe in random order; the

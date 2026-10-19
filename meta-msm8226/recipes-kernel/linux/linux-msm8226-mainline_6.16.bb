@@ -40,6 +40,13 @@ SRC_URI = "git://github.com/z3ntu/linux;branch=qcom-msm8226-6.16.y-tmp;protocol=
     file://0024-ARM-dts-qcom-apq8026-asus-sparrow-Reserve-a-ramoops-.patch \
     file://0025-Input-pm8941-pwrkey-pre-arm-the-warm-reset-at-probe-.patch \
     file://0026-power-reset-qcom-pon-log-the-power-on-and-reset-reas.patch \
+    file://0027-ARM-dts-qcom-apq8026-asus-sparrow-voltage-based-batt.patch \
+    file://0028-iio-adc-qcom-spmi-vadc-scale-the-VBAT_SNS-channel-li.patch \
+    file://0029-power-supply-generic-adc-battery-report-a-capacity-f.patch \
+    file://0030-power-supply-generic-adc-battery-cope-with-ADCs-that.patch \
+    file://0031-power-supply-generic-adc-battery-Prefer-the-charger-.patch \
+    file://0032-iio-adc-qcom-spmi-iadc-fix-the-sign-and-the-unit-of-.patch \
+    file://0033-ARM-dts-qcom-apq8026-asus-sparrow-Expose-the-battery.patch \
     file://defconfig \
 "
 SRCREV = "c25e1f61d37c81128319f8c2a3321332cac2aa85"

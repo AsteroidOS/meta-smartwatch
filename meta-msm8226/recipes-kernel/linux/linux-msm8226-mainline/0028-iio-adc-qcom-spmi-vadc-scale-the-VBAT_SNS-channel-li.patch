@@ -1,0 +1,29 @@
+From 44d50c06cf4131e85a3f9a5c0cb465556dc7793a Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 09:01:19 +0000
+Subject: [PATCH] iio: adc: qcom-spmi-vadc: scale the VBAT_SNS channel like
+ VSYS
+
+VBAT_SNS is the PMIC's battery voltage sense input, divided by three
+before the ADC just like VSYS, but the channel table only offered the
+raw code. Boards without a fuel gauge driver (PM8226 watches: the BMS has
+no mainline driver) want to read the battery voltage from it, so give it
+the default voltage scaling with the 1/3 pre-divider, as the downstream
+qpnp-vadc tables do.
+---
+ drivers/iio/adc/qcom-spmi-vadc.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/iio/adc/qcom-spmi-vadc.c b/drivers/iio/adc/qcom-spmi-vadc.c
+index 00a7f0982..54b8d4267 100644
+--- a/drivers/iio/adc/qcom-spmi-vadc.c
++++ b/drivers/iio/adc/qcom-spmi-vadc.c
+@@ -564,7 +564,7 @@ static const struct vadc_channels vadc_chans[] = {
+ 	VADC_CHAN_NO_SCALE(SPARE1_03, 1)
+ 	VADC_CHAN_NO_SCALE(USB_ID_MV, 1)
+ 	VADC_CHAN_VOLT(VCOIN, 1, SCALE_DEFAULT)
+-	VADC_CHAN_NO_SCALE(VBAT_SNS, 1)
++	VADC_CHAN_VOLT(VBAT_SNS, 1, SCALE_DEFAULT)
+ 	VADC_CHAN_VOLT(VSYS, 1, SCALE_DEFAULT)
+ 	VADC_CHAN_TEMP(DIE_TEMP, 0, SCALE_PMIC_THERM)
+ 	VADC_CHAN_VOLT(REF_625MV, 0, SCALE_DEFAULT)

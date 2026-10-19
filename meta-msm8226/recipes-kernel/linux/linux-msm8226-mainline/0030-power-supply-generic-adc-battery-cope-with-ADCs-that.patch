@@ -1,0 +1,46 @@
+From 14f241a1d47c69e6741530ad42b09d1ae3cfb463 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 09:18:51 +0000
+Subject: [PATCH] power: supply: generic-adc-battery: cope with ADCs that
+ report microvolts
+
+The IIO ABI says processed voltages are millivolts, but the Qualcomm
+SPMI ADCs (qcom-spmi-vadc, qcom-spmi-adc5) report microvolts and every
+in-kernel consumer of theirs relies on it. Multiplying such a reading by
+1000 overflows the int and a 4.3 V cell shows up as 25 V (and 100 %).
+A battery voltage above 100 V cannot be a millivolt reading, so treat
+such values as microvolts. This is a workaround for the ADC drivers'
+unit choice, not something to upstream as is.
+---
+ drivers/power/supply/generic-adc-battery.c | 17 ++++++++++++++---
+ 1 file changed, 14 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/power/supply/generic-adc-battery.c b/drivers/power/supply/generic-adc-battery.c
+index 01afbf727..bf2827e8b 100644
+--- a/drivers/power/supply/generic-adc-battery.c
++++ b/drivers/power/supply/generic-adc-battery.c
+@@ -91,10 +91,21 @@ static int gab_read_channel(struct gab *adc_bat, enum gab_chan_type channel,
+ 	int ret;
+ 
+ 	ret = iio_read_channel_processed(adc_bat->channel[channel], result);
+-	if (ret < 0)
++	if (ret < 0) {
+ 		dev_err(&adc_bat->psy->dev, "read channel error: %d\n", ret);
+-	else
+-		*result *= 1000;
++		return ret;
++	}
++
++	/*
++	 * The IIO ABI says processed voltages are in millivolts, but the
++	 * Qualcomm SPMI ADCs (qcom-spmi-vadc, qcom-spmi-adc5) report microvolts
++	 * and all their in-kernel consumers rely on that. A battery voltage
++	 * above 100 V (in millivolts) is impossible, so take such a value as
++	 * being in microvolts already instead of overflowing the int.
++	 */
++	if (channel == GAB_VOLTAGE && (*result > 100000 || *result < -100000))
++		return 0;
++	*result *= 1000;
+ 
+ 	return ret;
+ }

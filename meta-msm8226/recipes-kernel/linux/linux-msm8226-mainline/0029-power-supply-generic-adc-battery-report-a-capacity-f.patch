@@ -1,0 +1,102 @@
+From f9b29fd898a138673f60b37997f89ab7017147f8 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Fri, 16 Oct 2026 09:02:44 +0000
+Subject: [PATCH] power: supply: generic-adc-battery: report a capacity from
+ the OCV table
+
+The binding requires a monitored-battery but the driver never used it, so
+a board whose only gauge is an ADC on the battery voltage got a voltage
+and no charge level. Fetch the battery info after registration and, when
+the voltage channel exists and a monitored battery is described, expose
+POWER_SUPPLY_PROP_CAPACITY computed with power_supply_batinfo_ocv2cap() at
+25 C. Crude (the voltage sags under load and rises while charging) but it
+gives userspace a percentage on fuel-gauge-less devices.
+---
+ drivers/power/supply/generic-adc-battery.c | 39 +++++++++++++++++++++-
+ 1 file changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/power/supply/generic-adc-battery.c b/drivers/power/supply/generic-adc-battery.c
+index f5f2566b3..01afbf727 100644
+--- a/drivers/power/supply/generic-adc-battery.c
++++ b/drivers/power/supply/generic-adc-battery.c
+@@ -18,6 +18,7 @@
+ #include <linux/iio/consumer.h>
+ #include <linux/iio/types.h>
+ #include <linux/of.h>
++#include <linux/property.h>
+ #include <linux/devm-helpers.h>
+ 
+ #define JITTER_DEFAULT 10 /* hope 10ms is enough */
+@@ -98,6 +99,31 @@ static int gab_read_channel(struct gab *adc_bat, enum gab_chan_type channel,
+ 	return ret;
+ }
+ 
++/*
++ * Charge level from the battery voltage and the OCV table of the monitored
++ * battery. Crude (the voltage sags under load and rises while charging) but
++ * better than nothing for batteries without a fuel gauge.
++ */
++static int gab_get_capacity(struct gab *adc_bat, int *capacity)
++{
++	struct power_supply_battery_info *info = adc_bat->psy->battery_info;
++	int uv, cap, ret;
++
++	if (!info)
++		return -ENODATA;
++
++	ret = gab_read_channel(adc_bat, GAB_VOLTAGE, &uv);
++	if (ret < 0)
++		return ret;
++
++	cap = power_supply_batinfo_ocv2cap(info, uv, 25);
++	if (cap < 0)
++		return -ENODATA;
++
++	*capacity = clamp(cap, 0, 100);
++	return 0;
++}
++
+ static int gab_get_property(struct power_supply *psy,
+ 		enum power_supply_property psp, union power_supply_propval *val)
+ {
+@@ -107,6 +133,8 @@ static int gab_get_property(struct power_supply *psy,
+ 	case POWER_SUPPLY_PROP_STATUS:
+ 		val->intval = adc_bat->status;
+ 		return 0;
++	case POWER_SUPPLY_PROP_CAPACITY:
++		return gab_get_capacity(adc_bat, &val->intval);
+ 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+ 		return gab_read_channel(adc_bat, GAB_VOLTAGE, &val->intval);
+ 	case POWER_SUPPLY_PROP_CURRENT_NOW:
+@@ -183,7 +211,7 @@ static int gab_probe(struct platform_device *pdev)
+ 	 */
+ 	properties = devm_kcalloc(&pdev->dev,
+ 				  ARRAY_SIZE(gab_props) +
+-				  ARRAY_SIZE(gab_chan_name),
++				  ARRAY_SIZE(gab_chan_name) + 1,
+ 				  sizeof(*properties),
+ 				  GFP_KERNEL);
+ 	if (!properties)
+@@ -220,6 +248,11 @@ static int gab_probe(struct platform_device *pdev)
+ 	if (!any)
+ 		return dev_err_probe(&pdev->dev, -ENODEV, "Failed to get any ADC channel\n");
+ 
++	/* a monitored battery with an OCV table turns the voltage into a charge level */
++	if (adc_bat->channel[GAB_VOLTAGE] &&
++	    fwnode_property_present(dev_fwnode(&pdev->dev), "monitored-battery"))
++		properties[index++] = POWER_SUPPLY_PROP_CAPACITY;
++
+ 	/*
+ 	 * Total number of properties is equal to static properties
+ 	 * plus the dynamic properties.Some properties may not be set
+@@ -233,6 +266,10 @@ static int gab_probe(struct platform_device *pdev)
+ 	if (IS_ERR(adc_bat->psy))
+ 		return dev_err_probe(&pdev->dev, PTR_ERR(adc_bat->psy), "Failed to register power-supply device\n");
+ 
++	ret = power_supply_get_battery_info(adc_bat->psy, &adc_bat->psy->battery_info);
++	if (ret && ret != -ENODEV && ret != -ENOENT)
++		dev_warn(&pdev->dev, "no usable battery info (%d), capacity unavailable\n", ret);
++
+ 	ret = devm_delayed_work_autocancel(&pdev->dev, &adc_bat->bat_work, gab_work);
+ 	if (ret)
+ 		return dev_err_probe(&pdev->dev, ret, "Failed to register delayed work\n");

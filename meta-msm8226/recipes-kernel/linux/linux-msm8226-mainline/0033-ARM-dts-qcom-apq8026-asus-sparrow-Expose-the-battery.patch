@@ -1,0 +1,59 @@
+From 00baf71c24bcef5c7776582d27e413211b807e91 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Mon, 19 Oct 2026 17:10:41 +0000
+Subject: [PATCH] ARM: dts: qcom: apq8026-asus-sparrow: Expose the battery
+ current
+
+The ZenWatch 2 measures the battery current through an external 10 mOhm
+resistor on the PM8226 IADC (downstream qcom,r-sense-uohm = <10000> with
+qcom,use-external-rsense). Describe the resistor and feed the IADC's
+external channel to the adc-battery fuel gauge as its "current" channel,
+which gives the battery a current_now property.
+
+The IADC node needs #io-channel-cells for that; add it to pm8226.dtsi.
+---
+ arch/arm/boot/dts/qcom/pm8226.dtsi                   |  1 +
+ arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts | 11 +++++++++--
+ 2 files changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/boot/dts/qcom/pm8226.dtsi b/arch/arm/boot/dts/qcom/pm8226.dtsi
+index 44689b3da..229eafd7f 100644
+--- a/arch/arm/boot/dts/qcom/pm8226.dtsi
++++ b/arch/arm/boot/dts/qcom/pm8226.dtsi
+@@ -138,6 +138,7 @@ pm8226_iadc: adc@3600 {
+ 			compatible = "qcom,pm8226-iadc", "qcom,spmi-iadc";
+ 			reg = <0x3600>;
+ 			interrupts = <0x0 0x36 0x0 IRQ_TYPE_EDGE_RISING>;
++			#io-channel-cells = <1>;
+ 		};
+ 
+ 		rtc@6000 {
+diff --git a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+index fa5dea40c..09739cfe4 100644
+--- a/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
++++ b/arch/arm/boot/dts/qcom/qcom-apq8026-asus-sparrow.dts
+@@ -43,8 +43,10 @@ battery: battery {
+ 
+ 	fuel-gauge {
+ 		compatible = "adc-battery";
+-		io-channels = <&pm8226_vadc VADC_VBAT_SNS>;
+-		io-channel-names = "voltage";
++		/* IADC channel 1 = the external 10 mOhm sense resistor */
++		io-channels = <&pm8226_vadc VADC_VBAT_SNS>,
++			      <&pm8226_iadc 1>;
++		io-channel-names = "voltage", "current";
+ 		power-supplies = <&smbb>;
+ 		monitored-battery = <&battery>;
+ 	};
+@@ -373,6 +375,11 @@ wifi@1 {
+ 	};
+ };
+ 
++&pm8226_iadc {
++	/* downstream qcom,r-sense-uohm with qcom,use-external-rsense */
++	qcom,external-resistor-micro-ohms = <10000>;
++};
++
+ &smbb {
+ 	qcom,fast-charge-safe-current = <1500000>;
+ 	qcom,fast-charge-current-limit = <350000>;

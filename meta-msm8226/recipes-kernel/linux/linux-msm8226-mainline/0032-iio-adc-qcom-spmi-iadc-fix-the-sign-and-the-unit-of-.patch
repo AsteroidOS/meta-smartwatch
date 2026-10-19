@@ -1,0 +1,71 @@
+From a3475045808cb52732a01fa43b3623fe9010003a Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Mon, 19 Oct 2026 17:10:41 +0000
+Subject: [PATCH] iio: adc: qcom-spmi-iadc: fix the sign and the unit of the
+ current
+
+The raw current value is computed as vsense_uv / rsense, with vsense in
+microvolts and rsense in micro-ohms. That ratio is in amperes, but the
+channel's scale is 0.001 so the value is expected in microamperes: every
+current below 1 A reads as 0.
+
+vsense_raw is also declared u16, so a discharging battery (ADC code below
+the offset) wraps around to a large positive value instead of going
+negative. On an Asus ZenWatch 2 a 250 mA discharge through the external
+10 mOhm resistor read as +37 A.
+
+Keep the difference signed and scale the result to microamperes, so that
+in_currentX_raw * in_currentX_scale is the battery current in mA, positive
+while charging as the power supply ABI expects.
+---
+ drivers/iio/adc/qcom-spmi-iadc.c | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/iio/adc/qcom-spmi-iadc.c b/drivers/iio/adc/qcom-spmi-iadc.c
+index b64a8a407..163668ca8 100644
+--- a/drivers/iio/adc/qcom-spmi-iadc.c
++++ b/drivers/iio/adc/qcom-spmi-iadc.c
+@@ -10,12 +10,14 @@
+ #include <linux/iio/iio.h>
+ #include <linux/interrupt.h>
+ #include <linux/kernel.h>
++#include <linux/math64.h>
+ #include <linux/mutex.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/regmap.h>
+ #include <linux/slab.h>
++#include <linux/units.h>
+ 
+ /* IADC register and bit definition */
+ #define IADC_REVISION2				0x1
+@@ -311,8 +313,8 @@ static int iadc_read_raw(struct iio_dev *indio_dev,
+ 			 int *val, int *val2, long mask)
+ {
+ 	struct iadc_chip *iadc = iio_priv(indio_dev);
+-	s32 isense_ua, vsense_uv;
+-	u16 adc_raw, vsense_raw;
++	s32 isense_ua, vsense_uv, vsense_raw;
++	u16 adc_raw;
+ 	int ret;
+ 
+ 	switch (mask) {
+@@ -323,12 +325,15 @@ static int iadc_read_raw(struct iio_dev *indio_dev,
+ 		if (ret < 0)
+ 			return ret;
+ 
+-		vsense_raw = adc_raw - iadc->offset[chan->channel];
++		/* Negative when the battery discharges. */
++		vsense_raw = (s32)adc_raw - iadc->offset[chan->channel];
+ 
+ 		vsense_uv = vsense_raw * IADC_REF_GAIN_MICRO_VOLTS;
+ 		vsense_uv /= (s32)iadc->gain - iadc->offset[chan->channel];
+ 
+-		isense_ua = vsense_uv / iadc->rsense[chan->channel];
++		/* microvolts over micro-ohms gives amperes, report microamperes */
++		isense_ua = div_s64((s64)vsense_uv * MICRO,
++				    iadc->rsense[chan->channel]);
+ 
+ 		dev_dbg(iadc->dev, "off %d gain %d adc %d %duV I %duA\n",
+ 			iadc->offset[chan->channel], iadc->gain,

@@ -404,3 +404,6 @@ CONFIG_PSTORE=y
 CONFIG_PSTORE_RAM=y
 CONFIG_PSTORE_CONSOLE=y
 CONFIG_PSTORE_PMSG=y
+# Voltage-based battery gauge (adc-battery + simple-battery OCV table in the DT):
+# pm8226's coulomb counter (BMS) has no mainline driver.
+CONFIG_GENERIC_ADC_BATTERY=y

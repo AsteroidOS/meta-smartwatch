@@ -1,0 +1,51 @@
+From 8d5f6f981d1fb5a472e8f5519b032db820bcb790 Mon Sep 17 00:00:00 2001
+From: Florent Revest <revestflo@gmail.com>
+Date: Sat, 17 Oct 2026 21:53:55 +0000
+Subject: [PATCH] power: supply: generic-adc-battery: Prefer the charger's
+ status
+
+When the battery's power-supplies phandle points at a charger whose
+power supply implements POWER_SUPPLY_PROP_STATUS but not ONLINE (the
+Qualcomm SMBB battery interface, for one, reports trickle/fast/done from
+its status registers), power_supply_am_i_supplied() finds no "online"
+supplier and gab_work() still ends up with a guessed state.
+
+Ask the suppliers for their status first and only fall back to the
+plugged-in heuristic when none reports one. power_supply_changed() on the
+charger already triggers external_power_changed on this device, so the
+state follows the charger without extra polling.
+---
+ drivers/power/supply/generic-adc-battery.c | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/power/supply/generic-adc-battery.c b/drivers/power/supply/generic-adc-battery.c
+index bf2827e8b..4648c4d67 100644
+--- a/drivers/power/supply/generic-adc-battery.c
++++ b/drivers/power/supply/generic-adc-battery.c
+@@ -163,13 +163,25 @@ static void gab_work(struct work_struct *work)
+ {
+ 	struct gab *adc_bat;
+ 	struct delayed_work *delayed_work;
++	union power_supply_propval val;
+ 	int status;
+ 
+ 	delayed_work = to_delayed_work(work);
+ 	adc_bat = container_of(delayed_work, struct gab, bat_work);
+ 	status = adc_bat->status;
+ 
+-	if (!power_supply_am_i_supplied(adc_bat->psy))
++	/*
++	 * A charger listed in power-supplies may know the real charging state
++	 * (trickle/fast/done from its status registers) without implementing
++	 * the "online" property this driver otherwise infers the state from.
++	 * Prefer that over the plugged-in heuristic.
++	 */
++	if (!power_supply_get_property_from_supplier(adc_bat->psy,
++						     POWER_SUPPLY_PROP_STATUS,
++						     &val) &&
++	    val.intval != POWER_SUPPLY_STATUS_UNKNOWN)
++		adc_bat->status = val.intval;
++	else if (!power_supply_am_i_supplied(adc_bat->psy))
+ 		adc_bat->status =  POWER_SUPPLY_STATUS_DISCHARGING;
+ 	else if (gab_charge_finished(adc_bat))
+ 		adc_bat->status = POWER_SUPPLY_STATUS_NOT_CHARGING;
