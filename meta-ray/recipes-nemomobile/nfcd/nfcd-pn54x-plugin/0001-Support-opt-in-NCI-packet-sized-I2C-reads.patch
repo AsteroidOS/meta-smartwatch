@@ -1,0 +1,324 @@
+Subject: [PATCH] Support opt-in NCI packet-sized I2C reads
+
+The Firefish nq-nci driver passes the requested count directly to I2C.
+Reading a padded 512-byte block is not equivalent to consuming one NCI
+frame on this transport. Read the three-byte NCI header followed by only
+its advertised payload when NciPacketReads=true is configured.
+
+Keep legacy padded reads as the default for existing pn54x drivers.
+Exercise zero-length and maximum payloads, split reads and combined frames
+in the existing GLib IO tests. A wrapped read rejects oversized requests.
+
+Upstream-Status: Pending
+
+--- a/src/pn54x_io.c
++++ b/src/pn54x_io.c
+@@ -73,6 +73,7 @@
+     GByteArray* read_buf;
+     GIOChannel* read_channel;
+     guint read_watch_id;
++    gboolean packet_reads;
+ 
+     /* Write */
+     guint write_id;
+@@ -408,6 +409,35 @@
+     return G_SOURCE_REMOVE;
+ }
+ 
++/* Raw I2C drivers must read only the NCI header and its advertised payload. */
++static
++gssize
++pn54x_io_read_frame(
++    Pn54xIo* self)
++{
++    if (self->packet_reads) {
++        guint8* bytes = self->read_tmp_buf;
++        gsize total = 0;
++        gsize wanted = NCI_PACKET_HEADER_SIZE;
++
++        do {
++            gssize count = read(self->fd, bytes + total, wanted - total);
++            if (count < 0 && errno == EINTR) {
++                continue;
++            } else if (count <= 0) {
++                return count;
++            }
++            total += count;
++            if (total == NCI_PACKET_HEADER_SIZE &&
++                wanted == NCI_PACKET_HEADER_SIZE) {
++                wanted += bytes[2];
++            }
++        } while (total < wanted);
++        return total;
++    }
++    return read(self->fd, self->read_tmp_buf, PN54X_MAX_PACKET_SIZE);
++}
++
+ /*==========================================================================*
+  * NFC HAL I/O
+  *==========================================================================*/
+@@ -451,8 +481,7 @@
+                 gssize size;
+                 close(fd[0]);
+                 GDEBUG("Child %d is running", getpid());
+-                while (((size = read(self->fd, self->read_tmp_buf,
+-                    PN54X_MAX_PACKET_SIZE)) > 0)) {
++                while ((size = pn54x_io_read_frame(self)) > 0) {
+                     GVERBOSE("%d bytes read", (int)size);
+                     if (write(fd[1], self->read_tmp_buf, size) < size) {
+                         break;
+@@ -579,6 +608,16 @@
+ }
+ 
+ void
++pn54x_io_set_packet_reads(
++    Pn54xHalIo* io,
++    gboolean enabled)
++{
++    if (G_LIKELY(io)) {
++        pn54x_io_cast(io)->packet_reads = enabled;
++    }
++}
++
++void
+ pn54x_io_free(
+     Pn54xHalIo* io)
+ {
+--- a/src/pn54x_io.h
++++ b/src/pn54x_io.h
+@@ -50,6 +50,12 @@
+ pn54x_io_new(
+     const char* dev);
+ 
++/* Configure before starting the HAL I/O. Defaults to legacy padded reads. */
++void
++pn54x_io_set_packet_reads(
++    Pn54xHalIo* io,
++    gboolean enabled);
++
+ void
+ pn54x_io_free(
+     Pn54xHalIo* io);
+--- a/src/pn54x_nfc_adapter.c
++++ b/src/pn54x_nfc_adapter.c
+@@ -112,7 +112,8 @@
+ 
+ NfcAdapter*
+ pn54x_nfc_adapter_new(
+-    const char* dev)
++    const char* dev,
++    gboolean packet_reads)
+ {
+     Pn54xHalIo* io = pn54x_io_new(dev);
+ 
+@@ -120,6 +121,7 @@
+         Pn54xNfcAdapter* self = g_object_new(PN54X_NFC_TYPE_ADAPTER, NULL);
+ 
+         self->io = io;
++        pn54x_io_set_packet_reads(io, packet_reads);
+         nci_adapter_init_base(&self->adapter, &io->hal_io);
+         return NFC_ADAPTER(self);
+     }
+--- a/src/pn54x_nfc_plugin.c
++++ b/src/pn54x_nfc_plugin.c
+@@ -52,6 +52,7 @@
+ #define PN54X_CONFIG_FILE      "/etc/nfcd/plugins/pn54x.conf"
+ #define PLUGIN_GROUP          "Plugin"
+ #define PLUGIN_KEY_DEVICE     "Device"
++#define PLUGIN_KEY_PACKET_READS "NciPacketReads"
+ 
+ #define PN54X_DEFAULT_DEVICE  "/dev/pn54x"
+ 
+@@ -77,9 +78,12 @@
+     GKeyFile* cfg = g_key_file_new();
+     char* tmp_dev = NULL;
+     const char* dev = PN54X_DEFAULT_DEVICE;
++    gboolean packet_reads = FALSE;
+ 
+     GVERBOSE("Starting");
+     if (g_key_file_load_from_file(cfg, PN54X_CONFIG_FILE, 0, NULL)) {
++        packet_reads = g_key_file_get_boolean(cfg, PLUGIN_GROUP,
++            PLUGIN_KEY_PACKET_READS, NULL);
+         tmp_dev = g_key_file_get_string(cfg, PLUGIN_GROUP,
+             PLUGIN_KEY_DEVICE, NULL);
+         if (tmp_dev && tmp_dev[0]) {
+@@ -89,7 +93,7 @@
+     }
+ 
+     self->manager = nfc_manager_ref(manager);
+-    self->adapter = pn54x_nfc_adapter_new(dev);
++    self->adapter = pn54x_nfc_adapter_new(dev, packet_reads);
+     nfc_manager_add_adapter(self->manager, self->adapter);
+     g_key_file_free(cfg);
+     g_free(tmp_dev);
+--- a/src/pn54x_plugin_p.h
++++ b/src/pn54x_plugin_p.h
+@@ -45,7 +45,8 @@
+ 
+ NfcAdapter*
+ pn54x_nfc_adapter_new(
+-    const char* dev);
++    const char* dev,
++    gboolean packet_reads);
+ 
+ #endif /* PN54X_PLUGIN_PRIVATE_H */
+ 
+--- a/unit/pn54x_io/Makefile
++++ b/unit/pn54x_io/Makefile
+@@ -1,5 +1,6 @@
+ # -*- Mode: makefile-gmake -*-
+ 
+ EXE = test_pn54x_io
++LDFLAGS += -Wl,--wrap=read
+ 
+ include ../common/Makefile
+--- a/unit/pn54x_io/test_pn54x_io.c
++++ b/unit/pn54x_io/test_pn54x_io.c
+@@ -56,6 +56,18 @@
+ static int test_ioctl_ret = -1;
+ static int test_open_errno = ENODEV;
+ static int test_ioctl_errno = EINVAL;
++static gboolean test_packet_reads;
++
++ssize_t __real_read(int fd, void* buf, size_t count);
++
++ssize_t __wrap_read(int fd, void* buf, size_t count)
++{
++    if (test_packet_reads) {
++        /* The raw-I2C reader must never over-read a padded 512-byte block. */
++        g_assert_cmpuint(count, <=, 255);
++    }
++    return __real_read(fd, buf, count);
++}
+ 
+ int
+ pn54x_system_open(
+@@ -87,6 +99,7 @@
+     test_ioctl_ret = -1;
+     test_open_errno = ENODEV;
+     test_ioctl_errno = EINVAL;
++    test_packet_reads = FALSE;
+ }
+ 
+ static
+@@ -137,6 +150,7 @@
+     g_assert_null(pn54x_io_new(NULL));
+     g_assert(!pn54x_io_set_power(NULL, FALSE));
+     pn54x_io_free(NULL);
++    pn54x_io_set_packet_reads(NULL, TRUE);
+ }
+ 
+ /*==========================================================================*
+@@ -175,6 +189,7 @@
+     GMainLoop* loop;
+     guint nout;
+     int fd;
++    gboolean packet_reads;
+ } TestRead;
+ 
+ static
+@@ -200,13 +215,16 @@
+ 
+     g_assert_cmpint(out->size, ==, len);
+     g_assert(!memcmp(out->bytes, data, len));
+-    g_main_loop_quit(test->loop);
++    if (!test->packet_reads || test->nout == test->config->out_count) {
++        g_main_loop_quit(test->loop);
++    }
+ }
+ 
+ static
+ void
+-test_read(
+-    gconstpointer data)
++test_read_full(
++    gconstpointer data,
++    gboolean packet_reads)
+ {
+     int fd[2];
+     TestRead test;
+@@ -222,15 +240,18 @@
+     memset(&test, 0, sizeof(test));
+ 
+     test_reset();
++    test_packet_reads = packet_reads;
+     test_ioctl_ret = 0;
+     test_fd = fd[0];
+     test.fd = fd[1];
+     test.client.fn = &test_read_fn;
+     test.config = config;
++    test.packet_reads = packet_reads;
+     test.loop = g_main_loop_new(NULL, FALSE);
+ 
+     hal = pn54x_io_new("test");
+     g_assert(hal);
++    pn54x_io_set_packet_reads(hal, packet_reads);
+     io = &hal->hal_io;
+     io->fn->start(io, &test.client);
+     pn54x_io_set_power(hal, TRUE);
+@@ -262,6 +283,16 @@
+     pn54x_io_free(hal);
+ }
+ 
++static void test_read(gconstpointer data)
++{
++    test_read_full(data, FALSE);
++}
++
++static void test_read_packet(gconstpointer data)
++{
++    test_read_full(data, TRUE);
++}
++
+ 
+ static const guint8 test_read_in_basic_1[] = {
+     0x60, 0x08, 0x02, 0x05, 0x05, 0xFF, 0xFF, 0xFF,
+@@ -329,6 +360,35 @@
+     }
+ };
+ 
++static const guint8 packet_frames[] = {
++    0x40, 0x00, 0x03, 0x00, 0x11, 0x00,
++    0x60, 0x01, 0x00
++};
++static const guint8 packet_max[] = {
++    [0] = 0x00, [1] = 0x00, [2] = 255, [257] = 0x7f
++};
++static const TestReadInputChunk packet_combined_in[] = {
++    {{TEST_ARRAY_AND_SIZE(packet_frames)}, TRUE}
++};
++static const GUtilData packet_combined_out[] = {
++    {packet_frames, 6}, {packet_frames + 6, 3}
++};
++static const TestReadInputChunk packet_split_in[] = {
++    {{packet_max, 1}, FALSE},
++    {{packet_max + 1, 2}, FALSE},
++    {{packet_max + 3, 254}, FALSE},
++    {{packet_max + 257, 1}, TRUE}
++};
++static const GUtilData packet_split_out[] = {
++    {TEST_ARRAY_AND_SIZE(packet_max)}
++};
++static const TestReadConfig packet_tests[] = {
++    {"combined-zero-payload", TEST_ARRAY_AND_COUNT(packet_combined_in),
++        TEST_ARRAY_AND_COUNT(packet_combined_out)},
++    {"split-maximum-payload", TEST_ARRAY_AND_COUNT(packet_split_in),
++        TEST_ARRAY_AND_COUNT(packet_split_out)}
++};
++
+ /*==========================================================================*
+  * basic_write
+  *==========================================================================*/
+@@ -537,6 +597,12 @@
+         g_free(path);
+     }
+     test_init(&test_opt, argc, argv);
++    for (i = 0; i < G_N_ELEMENTS(packet_tests); i++) {
++        const TestReadConfig* test = packet_tests + i;
++        char* path = g_strconcat(TEST_("packet-read/"), test->name, NULL);
++        g_test_add_data_func(path, test, test_read_packet);
++        g_free(path);
++    }
+     return g_test_run();
+ }
+ 
