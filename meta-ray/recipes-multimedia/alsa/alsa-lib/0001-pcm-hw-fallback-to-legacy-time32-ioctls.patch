@@ -1,0 +1,458 @@
+Subject: [PATCH] pcm: hw: fall back to legacy PCM ioctls for 32-bit time64
+
+Old kernels reject the time64 SYNC_PTR and STATUS requests with ENOTTY.
+Retain the public time64 ABI and convert legacy wire structures only after
+that error. Cache a successful fallback per PCM handle; propagate driver
+errors unchanged. Preserve the modern ioctl path on capable kernels.
+
+Cover the conversions with mock ioctl tests, including post-2038 native
+timestamps and STATUS_EXT input configuration. The fallback cannot extend
+the timestamp range of an old kernel; a kernel update is still needed for
+legacy realtime timestamps beyond 2038.
+
+Originally validated with alsa-lib 1.2.13 on Firefish kernel 3.18. Forward
+ported to 1.2.15.3 with current diagnostic macros; preserve the native ioctl
+path and existing legacy conversion tests. This is not a kernel Y2038 fix.
+
+Upstream-Status: Pending
+
+---
+--- a/src/pcm/pcm_hw.c
++++ b/src/pcm/pcm_hw.c
+@@ -40,6 +40,7 @@
+ #include <fcntl.h>
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
++#include "pcm_hw_time32.h"
+ 
+ //#define DEBUG_RW		/* use to debug readi/writei/readn/writen */
+ //#define DEBUG_MMAP		/* debug mmap_commit */
+@@ -97,6 +98,10 @@
+ 	bool mmap_status_fallbacked;
+ 	bool mmap_control_fallbacked;
+ 	struct snd_pcm_sync_ptr *sync_ptr;
++#if defined(__SND_STRUCT_TIME64) && __BITS_PER_LONG == 32
++	bool sync_ptr_time32;
++	bool status_time32;
++#endif
+ 
+ 	bool prepare_reset_sw_params;
+ 	bool perfect_drain;
+@@ -143,11 +148,20 @@
+ {
+ 	int err;
+ 	hw->sync_ptr->flags = flags;
++#if defined(__SND_STRUCT_TIME64) && __BITS_PER_LONG == 32
++	err = snd_pcm_hw_sync_ptr_ioctl(hw->fd, hw->sync_ptr,
++					&hw->sync_ptr_time32);
++	if (err < 0) {
++		snd_checknum(PCM, "SNDRV_PCM_IOCTL_SYNC_PTR failed (%i)", err);
++		return err;
++	}
++#else
+ 	if (ioctl(hw->fd, SNDRV_PCM_IOCTL_SYNC_PTR, hw->sync_ptr) < 0) {
+ 		err = -errno;
+ 		snd_checknum(PCM, "SNDRV_PCM_IOCTL_SYNC_PTR failed (%i)", err);
+ 		return err;
+ 	}
++#endif
+ 	return 0;
+ }
+ 
+@@ -608,6 +622,15 @@
+ {
+ 	snd_pcm_hw_t *hw = pcm->private_data;
+ 	int fd = hw->fd, err;
++#if defined(__SND_STRUCT_TIME64) && __BITS_PER_LONG == 32
++	unsigned long request = SNDRV_PROTOCOL_VERSION(2, 0, 13) > hw->version ?
++		SNDRV_PCM_IOCTL_STATUS : SNDRV_PCM_IOCTL_STATUS_EXT;
++	err = snd_pcm_hw_status_ioctl(fd, request, status, &hw->status_time32);
++	if (err < 0) {
++		snd_checknum(PCM, "SNDRV_PCM_IOCTL_STATUS failed (%i)", err);
++		return err;
++	}
++#else
+ 	if (SNDRV_PROTOCOL_VERSION(2, 0, 13) > hw->version) {
+ 		if (ioctl(fd, SNDRV_PCM_IOCTL_STATUS, status) < 0) {
+ 			err = -errno;
+@@ -621,6 +644,7 @@
+ 			return err;
+ 		}
+ 	}
++#endif
+ 	if (SNDRV_PROTOCOL_VERSION(2, 0, 5) > hw->version) {
+ 		status->tstamp.tv_nsec *= 1000L;
+ 		status->trigger_tstamp.tv_nsec *= 1000L;
+--- /dev/null
++++ b/src/pcm/pcm_hw_time32.h
+@@ -0,0 +1,123 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++#ifndef __PCM_HW_TIME32_H
++#define __PCM_HW_TIME32_H
++
++#include <errno.h>
++#include <stdbool.h>
++#include <string.h>
++#include <sys/ioctl.h>
++
++#if defined(__SND_STRUCT_TIME64) && __BITS_PER_LONG == 32
++
++/* The legacy STATUS layout is fixed at 108 bytes on 32-bit kernels. */
++struct snd_pcm_hw_status32 {
++	__s32 state;
++	struct __snd_timespec trigger_tstamp;
++	struct __snd_timespec tstamp;
++	__u32 appl_ptr;
++	__u32 hw_ptr;
++	__s32 delay;
++	__u32 avail;
++	__u32 avail_max;
++	__u32 overrange;
++	__s32 suspended_state;
++	__u32 audio_tstamp_data;
++	struct __snd_timespec audio_tstamp;
++	struct __snd_timespec driver_tstamp;
++	__u32 audio_tstamp_accuracy;
++	unsigned char reserved[36];
++};
++
++#define SND_PCM_HW_STATUS32 _IOR('A', 0x20, struct snd_pcm_hw_status32)
++#define SND_PCM_HW_STATUS_EXT32 _IOWR('A', 0x24, struct snd_pcm_hw_status32)
++
++static inline int snd_pcm_hw_sync_ptr_ioctl(int fd,
++					  struct snd_pcm_sync_ptr *ptr,
++					  bool *use_time32)
++{
++	struct __snd_pcm_sync_ptr old = {0};
++	int err;
++
++	if (!*use_time32) {
++		if (ioctl(fd, SNDRV_PCM_IOCTL_SYNC_PTR, ptr) >= 0)
++			return 0;
++		err = -errno;
++		if (err != -ENOTTY)
++			return err;
++	}
++
++	old.flags = ptr->flags;
++	old.c.control.appl_ptr = ptr->c.control.appl_ptr;
++	old.c.control.avail_min = ptr->c.control.avail_min;
++	if (ioctl(fd, __SNDRV_PCM_IOCTL_SYNC_PTR, &old) < 0)
++		return -errno;
++
++	*use_time32 = true;
++	memset(&ptr->s, 0, sizeof(ptr->s));
++	memset(&ptr->c, 0, sizeof(ptr->c));
++	ptr->s.status.state = old.s.status.state;
++	ptr->s.status.hw_ptr = old.s.status.hw_ptr;
++	ptr->s.status.tstamp.tv_sec = old.s.status.tstamp.tv_sec;
++	ptr->s.status.tstamp.tv_nsec = old.s.status.tstamp.tv_nsec;
++	ptr->s.status.suspended_state = old.s.status.suspended_state;
++	ptr->s.status.audio_tstamp.tv_sec = old.s.status.audio_tstamp.tv_sec;
++	ptr->s.status.audio_tstamp.tv_nsec = old.s.status.audio_tstamp.tv_nsec;
++	ptr->c.control.appl_ptr = old.c.control.appl_ptr;
++	ptr->c.control.avail_min = old.c.control.avail_min;
++	return 0;
++}
++
++static inline int snd_pcm_hw_status_ioctl(int fd, unsigned long request,
++					struct snd_pcm_status *status,
++					bool *use_time32)
++{
++	struct snd_pcm_hw_status32 old = {0};
++	unsigned long old_request;
++	int err;
++
++	if (request == SNDRV_PCM_IOCTL_STATUS)
++		old_request = SND_PCM_HW_STATUS32;
++	else if (request == SNDRV_PCM_IOCTL_STATUS_EXT)
++		old_request = SND_PCM_HW_STATUS_EXT32;
++	else
++		return -EINVAL;
++
++	if (!*use_time32) {
++		if (ioctl(fd, request, status) >= 0)
++			return 0;
++		err = -errno;
++		if (err != -ENOTTY)
++			return err;
++	}
++
++	/* STATUS_EXT consumes the requested audio timestamp configuration. */
++	if (request == SNDRV_PCM_IOCTL_STATUS_EXT)
++		old.audio_tstamp_data = status->audio_tstamp_data;
++	if (ioctl(fd, old_request, &old) < 0)
++		return -errno;
++
++	*use_time32 = true;
++	memset(status, 0, sizeof(*status));
++	status->state = old.state;
++	status->trigger_tstamp.tv_sec = old.trigger_tstamp.tv_sec;
++	status->trigger_tstamp.tv_nsec = old.trigger_tstamp.tv_nsec;
++	status->tstamp.tv_sec = old.tstamp.tv_sec;
++	status->tstamp.tv_nsec = old.tstamp.tv_nsec;
++	status->appl_ptr = old.appl_ptr;
++	status->hw_ptr = old.hw_ptr;
++	status->delay = old.delay;
++	status->avail = old.avail;
++	status->avail_max = old.avail_max;
++	status->overrange = old.overrange;
++	status->suspended_state = old.suspended_state;
++	status->audio_tstamp_data = old.audio_tstamp_data;
++	status->audio_tstamp.tv_sec = old.audio_tstamp.tv_sec;
++	status->audio_tstamp.tv_nsec = old.audio_tstamp.tv_nsec;
++	status->driver_tstamp.tv_sec = old.driver_tstamp.tv_sec;
++	status->driver_tstamp.tv_nsec = old.driver_tstamp.tv_nsec;
++	status->audio_tstamp_accuracy = old.audio_tstamp_accuracy;
++	return 0;
++}
++
++#endif
++#endif
+--- a/src/pcm/Makefile.am
++++ b/src/pcm/Makefile.am
+@@ -105,7 +105,7 @@
+ 
+ EXTRA_DIST = pcm_dmix_i386.c pcm_dmix_x86_64.c pcm_dmix_generic.c
+ 
+-noinst_HEADERS = pcm_local.h pcm_plugin.h mask.h mask_inline.h \
++noinst_HEADERS = pcm_local.h pcm_plugin.h pcm_hw_time32.h mask.h mask_inline.h \
+ 	         interval.h interval_inline.h plugin_ops.h ladspa.h \
+ 		 pcm_direct.h pcm_dmix_i386.h pcm_dmix_x86_64.h \
+ 		 pcm_generic.h pcm_ext_parm.h
+--- /dev/null
++++ b/test/pcm-hw-time32.c
+@@ -0,0 +1,220 @@
++/* SPDX-License-Identifier: LGPL-2.1-or-later */
++#ifdef NDEBUG
++#undef NDEBUG
++#endif
++#include <assert.h>
++#include <errno.h>
++#include <limits.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <asm/bitsperlong.h>
++#include "../include/sound/uapi/asound.h"
++
++#if defined(__SND_STRUCT_TIME64) && __BITS_PER_LONG == 32
++
++static int mock_ioctl(int fd, unsigned long request, void *argument);
++#define ioctl mock_ioctl
++#include "../src/pcm/pcm_hw_time32.h"
++#undef ioctl
++
++static int native_error;
++static int legacy_error;
++static int native_calls;
++static int legacy_calls;
++static unsigned int expected_flags;
++static unsigned long expected_legacy_status;
++static unsigned int expected_audio_config;
++
++static int failure(int error)
++{
++	errno = error;
++	return -1;
++}
++
++static void fill_status(struct snd_pcm_status *status)
++{
++	status->state = SNDRV_PCM_STATE_RUNNING;
++	status->tstamp.tv_sec = 2200000000LL;
++	status->tstamp.tv_nsec = 987654321;
++}
++
++static int mock_ioctl(int fd, unsigned long request, void *argument)
++{
++	assert(fd == 123);
++	if (request == SNDRV_PCM_IOCTL_SYNC_PTR ||
++	    request == SNDRV_PCM_IOCTL_STATUS || request == SNDRV_PCM_IOCTL_STATUS_EXT) {
++		native_calls++;
++		if (native_error)
++			return failure(native_error);
++		if (request == SNDRV_PCM_IOCTL_SYNC_PTR) {
++			struct snd_pcm_sync_ptr *ptr = argument;
++			ptr->s.status.tstamp.tv_sec = 2200000000LL;
++			ptr->s.status.tstamp.tv_nsec = 987654321;
++		} else {
++			fill_status(argument);
++		}
++		return 0;
++	}
++	legacy_calls++;
++	if (legacy_error)
++		return failure(legacy_error);
++	if (request == __SNDRV_PCM_IOCTL_SYNC_PTR) {
++		struct __snd_pcm_sync_ptr *ptr = argument;
++		assert(ptr->flags == expected_flags);
++		assert(ptr->c.control.appl_ptr == 0xfedcba98UL);
++		assert(ptr->c.control.avail_min == 4096);
++		ptr->s.status.state = SNDRV_PCM_STATE_RUNNING;
++		ptr->s.status.hw_ptr = 0xffffffffUL;
++		ptr->s.status.tstamp.tv_sec = INT32_MAX;
++		ptr->s.status.tstamp.tv_nsec = 999999999;
++		ptr->s.status.audio_tstamp.tv_sec = -1;
++		ptr->s.status.audio_tstamp.tv_nsec = 123456789;
++		ptr->s.status.suspended_state = SNDRV_PCM_STATE_PREPARED;
++		return 0;
++	}
++	assert(request == expected_legacy_status);
++	struct snd_pcm_hw_status32 *status = argument;
++	assert(status->audio_tstamp_data == expected_audio_config);
++	status->state = SNDRV_PCM_STATE_RUNNING;
++	status->trigger_tstamp.tv_sec = INT32_MIN;
++	status->trigger_tstamp.tv_nsec = 123;
++	status->tstamp.tv_sec = INT32_MAX;
++	status->tstamp.tv_nsec = 999999999;
++	status->appl_ptr = 0xfedcba98UL;
++	status->hw_ptr = 0xffffffffUL;
++	status->delay = -17;
++	status->avail = 100;
++	status->avail_max = 200;
++	status->overrange = 3;
++	status->suspended_state = SNDRV_PCM_STATE_PREPARED;
++	status->audio_tstamp.tv_sec = -1;
++	status->audio_tstamp.tv_nsec = 456;
++	status->driver_tstamp.tv_sec = 789;
++	status->driver_tstamp.tv_nsec = 123456789;
++	status->audio_tstamp_accuracy = 42;
++	return 0;
++}
++
++static void reset_mock(int native, int legacy)
++{
++	native_error = native;
++	legacy_error = legacy;
++	native_calls = legacy_calls = 0;
++}
++
++static void test_sync(void)
++{
++	struct snd_pcm_sync_ptr ptr = {0};
++	bool legacy = false;
++	reset_mock(0, 0);
++	assert(!snd_pcm_hw_sync_ptr_ioctl(123, &ptr, &legacy));
++	assert(!legacy && native_calls == 1 && !legacy_calls);
++	assert(ptr.s.status.tstamp.tv_sec == 2200000000LL);
++
++	reset_mock(ENOTTY, 0);
++	for (unsigned int flags = 0; flags <= 7; ++flags) {
++		legacy = false;
++		ptr.flags = expected_flags = flags;
++		ptr.c.control.appl_ptr = 0xfedcba98UL;
++		ptr.c.control.avail_min = 4096;
++		assert(!snd_pcm_hw_sync_ptr_ioctl(123, &ptr, &legacy));
++		assert(legacy && ptr.flags == flags);
++		assert(ptr.s.status.state == SNDRV_PCM_STATE_RUNNING);
++		assert(ptr.s.status.hw_ptr == 0xffffffffUL);
++		assert(ptr.s.status.tstamp.tv_sec == INT32_MAX);
++		assert(ptr.s.status.tstamp.tv_nsec == 999999999);
++		assert(ptr.s.status.audio_tstamp.tv_sec == -1);
++		assert(ptr.s.status.audio_tstamp.tv_nsec == 123456789);
++		assert(ptr.s.status.suspended_state == SNDRV_PCM_STATE_PREPARED);
++		assert(ptr.c.control.appl_ptr == 0xfedcba98UL);
++		assert(ptr.c.control.avail_min == 4096);
++	}
++	int calls = native_calls;
++	assert(!snd_pcm_hw_sync_ptr_ioctl(123, &ptr, &legacy));
++	assert(native_calls == calls && legacy_calls == calls + 1);
++
++	const int errors[] = {EIO, EINVAL, EBADF};
++	for (unsigned int i = 0; i < sizeof(errors) / sizeof(errors[0]); ++i) {
++		legacy = false;
++		reset_mock(errors[i], 0);
++		struct snd_pcm_sync_ptr before = ptr;
++		assert(snd_pcm_hw_sync_ptr_ioctl(123, &ptr, &legacy) == -errors[i]);
++		assert(!legacy && !legacy_calls && !memcmp(&ptr, &before, sizeof(ptr)));
++	}
++	legacy = false;
++	reset_mock(ENOTTY, ENODEV);
++	struct snd_pcm_sync_ptr before = ptr;
++	assert(snd_pcm_hw_sync_ptr_ioctl(123, &ptr, &legacy) == -ENODEV);
++	assert(!legacy && native_calls == 1 && legacy_calls == 1);
++	assert(!memcmp(&ptr, &before, sizeof(ptr)));
++}
++
++static void test_status(unsigned long request, unsigned long old_request)
++{
++	struct snd_pcm_status status = {0};
++	bool legacy = false;
++	expected_legacy_status = old_request;
++	expected_audio_config = request == SNDRV_PCM_IOCTL_STATUS_EXT ? 0x5a : 0;
++	reset_mock(0, 0);
++	assert(!snd_pcm_hw_status_ioctl(123, request, &status, &legacy));
++	assert(!legacy && !legacy_calls && status.tstamp.tv_sec == 2200000000LL);
++
++	reset_mock(ENOTTY, 0);
++	memset(&status, 0xa5, sizeof(status));
++	status.audio_tstamp_data = 0x5a;
++	assert(!snd_pcm_hw_status_ioctl(123, request, &status, &legacy));
++	assert(legacy && native_calls == 1 && legacy_calls == 1);
++	assert(status.state == SNDRV_PCM_STATE_RUNNING);
++	assert(status.trigger_tstamp.tv_sec == INT32_MIN);
++	assert(status.trigger_tstamp.tv_nsec == 123);
++	assert(status.tstamp.tv_sec == INT32_MAX && status.tstamp.tv_nsec == 999999999);
++	assert(status.appl_ptr == 0xfedcba98UL && status.hw_ptr == 0xffffffffUL);
++	assert(status.delay == -17 && status.avail == 100 && status.avail_max == 200);
++	assert(status.overrange == 3 && status.suspended_state == SNDRV_PCM_STATE_PREPARED);
++	assert(status.audio_tstamp_data == expected_audio_config && status.audio_tstamp.tv_sec == -1);
++	assert(status.audio_tstamp.tv_nsec == 456 && status.driver_tstamp.tv_sec == 789);
++	assert(status.driver_tstamp.tv_nsec == 123456789 && status.audio_tstamp_accuracy == 42);
++	for (unsigned int i = 0; i < sizeof(status.reserved); ++i)
++		assert(!status.reserved[i]);
++	assert(!snd_pcm_hw_status_ioctl(123, request, &status, &legacy));
++	assert(native_calls == 1 && legacy_calls == 2);
++
++	legacy = false;
++	reset_mock(EIO, 0);
++	struct snd_pcm_status before = status;
++	assert(snd_pcm_hw_status_ioctl(123, request, &status, &legacy) == -EIO);
++	assert(!legacy && !legacy_calls && !memcmp(&status, &before, sizeof(status)));
++	reset_mock(ENOTTY, ENODEV);
++	assert(snd_pcm_hw_status_ioctl(123, request, &status, &legacy) == -ENODEV);
++	assert(!legacy && native_calls == 1 && legacy_calls == 1);
++	assert(!memcmp(&status, &before, sizeof(status)));
++	reset_mock(0, 0);
++	assert(snd_pcm_hw_status_ioctl(123, 0, &status, &legacy) == -EINVAL);
++	assert(!native_calls && !legacy_calls);
++}
++
++int main(void)
++{
++	assert(sizeof(time_t) == 8);
++	assert(sizeof(struct __snd_pcm_sync_ptr) == 132);
++	assert(sizeof(struct snd_pcm_sync_ptr) == 136);
++	assert(sizeof(struct snd_pcm_hw_status32) == 108);
++	assert(SNDRV_PCM_IOCTL_SYNC_PTR != __SNDRV_PCM_IOCTL_SYNC_PTR);
++	assert(SNDRV_PCM_IOCTL_STATUS != SND_PCM_HW_STATUS32);
++	test_sync();
++	test_status(SNDRV_PCM_IOCTL_STATUS, SND_PCM_HW_STATUS32);
++	test_status(SNDRV_PCM_IOCTL_STATUS_EXT, SND_PCM_HW_STATUS_EXT32);
++	puts("PCM time64/legacy ioctl tests passed (mock I/O, no devices opened).");
++	return 0;
++}
++
++#else
++int main(void)
++{
++	puts("PCM time32 fallback tests require a 32-bit time64 build.");
++	return 77;
++}
++#endif
+--- a/test/Makefile.am
++++ b/test/Makefile.am
+@@ -3,7 +3,9 @@
+ check_PROGRAMS=control pcm pcm_min latency seq seq-ump-example \
+ 	       playmidi1 timer rawmidi midiloop umpinfo \
+ 	       oldapi queue_timer namehint client_event_filter \
+-	       chmap audio_time user-ctl-element-set pcm-multi-thread
++	       chmap audio_time user-ctl-element-set pcm-multi-thread pcm-hw-time32
++
++TESTS = pcm-hw-time32
+ 
+ control_LDADD=../src/libasound.la
+ pcm_LDADD=../src/libasound.la
