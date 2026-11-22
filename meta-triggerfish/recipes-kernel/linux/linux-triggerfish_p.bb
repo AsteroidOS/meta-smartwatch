@@ -23,6 +23,7 @@ SRC_URI = "git://android.googlesource.com/kernel/msm;branch=android-msm-triggerf
            file://0005-initramfs-Don-t-skip-initramfs.patch \
            file://0006-Bluetooth-hci_request-only-add-Flags-and-Tx-Power-when-they-fit.patch \
            file://0007-soc-qcom-bgcom-skip-the-suspend-handshake-when-BG-is-not-running.patch \
+           file://0008-usb-gadget-u_ether-do-not-filter-the-NULL-skb-of-an-NCM-flush.patch \
            "
 
 SRCREV = "82824770e036a1e7576a299bc37b52d633d62675"

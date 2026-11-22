@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Thu, 26 Nov 2026 23:30:00 +0100
+Subject: [PATCH] usb: gadget: u_ether: do not filter the NULL skb of an NCM
+ flush
+
+f_ncm flushes its aggregated transfer by calling ndo_start_xmit() with a
+NULL skb from ncm_tx_tasklet. The outgoing CDC filter check dereferences
+skb->data without testing skb first, so once the host has set a
+non-promiscuous packet filter (as soon as it brings the link up) the
+first flush oopses in softirq and panics the watch:
+
+  Unable to handle kernel NULL pointer dereference at virtual address 000000b0
+  PC is at eth_start_xmit+0xac/0x658
+  (eth_start_xmit) from (ncm_tx_tasklet+0x3c/0x44)
+  Kernel panic - not syncing: Fatal exception in interrupt
+
+Test skb before filtering, as mainline does. A NULL skb goes on to
+ncm_wrap_ntb(), which takes it as the request to send what it holds.
+
+Upstream-Status: Inappropriate [vendor kernel; mainline already tests skb]
+---
+ drivers/usb/gadget/function/u_ether.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function/u_ether.c
+--- a/drivers/usb/gadget/function/u_ether.c
++++ b/drivers/usb/gadget/function/u_ether.c
+@@ -794,7 +794,7 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
+ 	}
+ 
+ 	/* apply outgoing CDC or RNDIS filters */
+-	if (!test_bit(RMNET_MODE_LLP_IP, &dev->flags) &&
++	if (skb && !test_bit(RMNET_MODE_LLP_IP, &dev->flags) &&
+ 			!is_promisc(cdc_filter)) {
+ 		u8		*dest = skb->data;
+ 
+-- 
+2.56.0
+
