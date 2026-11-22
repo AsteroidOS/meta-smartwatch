@@ -241,8 +241,8 @@ EOF
 done
 
 # Dump g1 state BEFORE container starts so we can compare against what
-# aurora-udc-bind sees later. init_gfs.service should have created g1 with
-# ffs.adb; this lets us know whether anything is touching it before LXC.
+# usb-moded sees later. usb-moded-select created g1 with ffs.adb; this lets
+# us know whether anything is touching it before LXC.
 echo "lxc-android: /config/usb_gadget state BEFORE container start:"
 for g in /config/usb_gadget/*; do
     [ -d "$g" ] || continue
