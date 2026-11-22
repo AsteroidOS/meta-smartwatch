@@ -1,5 +1,5 @@
 # Vendor USB init scripts. AsteroidOS owns the USB gadget end-to-end
-# (init_gfs.service stages /config/usb_gadget/g1; the device's UDC binder binds
+# (usb-moded-select prepares /config/usb_gadget/g1; usb-moded binds
 # the UDC once adbd has its FunctionFS endpoints). Halium already neutralizes
 # the system-side USB init (init.rc's `import init.usb*.rc` lines are commented
 # out, usbd points to /system/bin/usbd_DISABLED, USB HALs are *_HYBRIS_DISABLED
