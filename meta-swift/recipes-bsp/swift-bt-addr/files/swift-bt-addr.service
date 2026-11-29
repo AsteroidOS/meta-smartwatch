@@ -1,0 +1,14 @@
+[Unit]
+Description=Give the WCNSS Bluetooth its factory address
+After=bluetooth.service sys-subsystem-bluetooth-devices-hci0.device
+Requires=bluetooth.service
+BindsTo=sys-subsystem-bluetooth-devices-hci0.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=60
+ExecStart=/usr/sbin/swift-bt-addr
+
+[Install]
+WantedBy=bluetooth.target
