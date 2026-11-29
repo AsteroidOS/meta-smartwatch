@@ -1,0 +1,443 @@
+From 538ec8d51a829ed025cd72c036af501aad9e37b5 Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Sun, 29 Nov 2026 13:33:40 +0100
+Subject: [PATCH] Bluetooth: add an HCI driver for the WCNSS SMD channels
+
+The Bluetooth core of WCNSS talks HCI over two SMD channels,
+APPS_RIVA_BT_CMD for commands and events and APPS_RIVA_BT_ACL for ACL
+data. This driver binds the channel's platform device, opens both
+channels (retrying until WCNSS is ready), registers the HCI device once
+WCNSS has opened them and removes it when WCNSS closes them. set_bdaddr
+uses the WCNSS NVM command.
+
+WCNSS claims slave-initiated features exchange, but with a Bluetooth 4.0
+central (Intel 7260) it never completed it: as peripheral the link then
+stayed in config state until it ended, and the central's ATT requests
+went unanswered. The driver hides that feature bit from the HCI core.
+
+Upstream-Status: Inappropriate
+---
+ drivers/bluetooth/Kconfig   |  11 ++
+ drivers/bluetooth/Makefile  |   1 +
+ drivers/bluetooth/hci_smd.c | 375 ++++++++++++++++++++++++++++++++++++
+ 3 files changed, 387 insertions(+)
+ create mode 100644 drivers/bluetooth/hci_smd.c
+
+diff --git a/drivers/bluetooth/Kconfig b/drivers/bluetooth/Kconfig
+index cab66111641c..865a1454e0ef 100644
+--- a/drivers/bluetooth/Kconfig
++++ b/drivers/bluetooth/Kconfig
+@@ -9,6 +9,17 @@ config BT_BCM
+ 	tristate
+ 	select FW_LOADER
+ 
++config BT_HCISMD
++	tristate "HCI SMD driver for Qualcomm WCNSS"
++	depends on MSM_SMD
++	help
++	  Bluetooth HCI driver for the Bluetooth core of Qualcomm's WCNSS
++	  (WCN36xx), reached over the SMD channels APPS_RIVA_BT_CMD and
++	  APPS_RIVA_BT_ACL.
++
++	  Say Y here to compile it into the kernel or say M to compile it
++	  as a module (hci_smd).
++
+ config BT_HCIBTUSB
+ 	tristate "HCI USB driver"
+ 	depends on USB
+diff --git a/drivers/bluetooth/Makefile b/drivers/bluetooth/Makefile
+index aedf5da0b0d7..22c7efb39b2d 100644
+--- a/drivers/bluetooth/Makefile
++++ b/drivers/bluetooth/Makefile
+@@ -14,6 +14,7 @@ obj-$(CONFIG_BT_HCIBTUART)	+= btuart_cs.o
+ 
+ obj-$(CONFIG_BT_HCIBTUSB)	+= btusb.o
+ obj-$(CONFIG_BT_HCIBTSDIO)	+= btsdio.o
++obj-$(CONFIG_BT_HCISMD)		+= hci_smd.o
+ 
+ obj-$(CONFIG_BT_INTEL)		+= btintel.o
+ obj-$(CONFIG_BT_ATH3K)		+= ath3k.o
+diff --git a/drivers/bluetooth/hci_smd.c b/drivers/bluetooth/hci_smd.c
+new file mode 100644
+index 000000000000..8e1121b40991
+--- /dev/null
++++ b/drivers/bluetooth/hci_smd.c
+@@ -0,0 +1,375 @@
++/*
++ * HCI over SMD for the Bluetooth core of Qualcomm's WCNSS (WCN36xx).
++ *
++ * WCNSS exposes HCI as two SMD channels on the wcnss edge: APPS_RIVA_BT_CMD
++ * carries commands and events, APPS_RIVA_BT_ACL carries ACL data. Each SMD
++ * packet is one HCI frame without the H4 packet type byte.
++ *
++ * Written for the 4.1 Bluetooth backport after Qualcomm's hci_smd.c and
++ * mainline's btqcomsmd.c (both GPL-2.0).
++ *
++ * This program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2
++ * as published by the Free Software Foundation.
++ */
++
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/platform_device.h>
++#include <linux/interrupt.h>
++#include <linux/workqueue.h>
++#include <linux/mutex.h>
++#include <linux/skbuff.h>
++#include <linux/pm_wakeup.h>
++#include <asm/unaligned.h>
++#include <soc/qcom/smd.h>
++#include <net/bluetooth/bluetooth.h>
++#include <net/bluetooth/hci_core.h>
++
++#define CMD_CHANNEL	"APPS_RIVA_BT_CMD"
++#define ACL_CHANNEL	"APPS_RIVA_BT_ACL"
++
++#ifndef HCI_EV_VENDOR
++#define HCI_EV_VENDOR	0xff
++#endif
++
++#ifndef HCI_SMD
++#define HCI_SMD		9	/* as in mainline and BlueZ */
++#endif
++
++/* Keep the system awake this long after a frame from the controller,
++ * so the HCI core can handle it before the next suspend. */
++#define RX_WAKE_MS	100
++
++/* WCNSS NVM access, as in mainline's qca_set_bdaddr_rome() */
++#define EDL_NVM_ACCESS_OPCODE	0xfc0b
++#define EDL_NVM_ACCESS_SET_REQ	0x01
++#define EDL_NVM_TAG_BDADDR	2
++
++/* How long to keep trying to open the channels after probe */
++#define OPEN_RETRY_MS		1000
++#define OPEN_RETRIES		120
++
++struct hci_smd {
++	struct platform_device *pdev;
++	struct hci_dev *hdev;
++	smd_channel_t *cmd_ch;
++	smd_channel_t *acl_ch;
++	bool cmd_open;
++	bool acl_open;
++	bool registered;
++	struct tasklet_struct rx_task;
++	struct work_struct state_work;
++	struct delayed_work open_work;
++	int open_tries;
++	struct mutex lock;
++	struct wakeup_source *ws;
++};
++
++/*
++ * WCNSS reports "slave-initiated features exchange" (LE feature bit 3), so
++ * in the peripheral role the HCI core asks for the remote features and
++ * holds the link until they arrive. With a Bluetooth 4.0 central (Intel
++ * 7260) WCNSS never completed that request: the event only came when the
++ * link ended, and until then the core queued all L2CAP data, so the
++ * central's ATT requests went unanswered. Hide the bit, as on a Bluetooth
++ * 4.0 controller; the link is then usable at once.
++ */
++static void hci_smd_fixup_event(struct sk_buff *skb)
++{
++	/* Command Complete: evt, plen, ncmd, opcode (2), status, features */
++	if (skb->len >= 7 && skb->data[0] == HCI_EV_CMD_COMPLETE &&
++	    get_unaligned_le16(skb->data + 3) == HCI_OP_LE_READ_LOCAL_FEATURES &&
++	    skb->data[5] == 0)
++		skb->data[6] &= ~HCI_LE_SLAVE_FEATURES;
++}
++
++/* Pass every complete packet waiting on @ch to the HCI core. */
++static void hci_smd_rx_channel(struct hci_smd *hs, smd_channel_t *ch, u8 type)
++{
++	struct sk_buff *skb;
++	int len;
++
++	while ((len = smd_cur_packet_size(ch)) > 0) {
++		if (smd_read_avail(ch) < len)
++			return;	/* rest of the packet still arriving */
++
++		if (len > HCI_MAX_FRAME_SIZE || !hs->hdev) {
++			smd_read(ch, NULL, len);
++			continue;
++		}
++
++		skb = bt_skb_alloc(len, GFP_ATOMIC);
++		if (!skb) {
++			smd_read(ch, NULL, len);
++			hs->hdev->stat.err_rx++;
++			continue;
++		}
++
++		if (smd_read(ch, skb_put(skb, len), len) != len) {
++			kfree_skb(skb);
++			hs->hdev->stat.err_rx++;
++			continue;
++		}
++
++		if (type == HCI_EVENT_PKT)
++			hci_smd_fixup_event(skb);
++
++		bt_cb(skb)->pkt_type = type;
++		hs->hdev->stat.byte_rx += len;
++		__pm_wakeup_event(hs->ws, RX_WAKE_MS);
++		hci_recv_frame(hs->hdev, skb);
++	}
++}
++
++static void hci_smd_rx(unsigned long data)
++{
++	struct hci_smd *hs = (struct hci_smd *)data;
++
++	hci_smd_rx_channel(hs, hs->cmd_ch, HCI_EVENT_PKT);
++	hci_smd_rx_channel(hs, hs->acl_ch, HCI_ACLDATA_PKT);
++}
++
++static void hci_smd_notify(struct hci_smd *hs, unsigned int event, bool *open)
++{
++	switch (event) {
++	case SMD_EVENT_DATA:
++		tasklet_hi_schedule(&hs->rx_task);
++		break;
++	case SMD_EVENT_OPEN:
++		*open = true;
++		schedule_work(&hs->state_work);
++		break;
++	case SMD_EVENT_CLOSE:
++		*open = false;
++		schedule_work(&hs->state_work);
++		break;
++	}
++}
++
++static void hci_smd_notify_cmd(void *priv, unsigned int event)
++{
++	struct hci_smd *hs = priv;
++
++	hci_smd_notify(hs, event, &hs->cmd_open);
++}
++
++static void hci_smd_notify_acl(void *priv, unsigned int event)
++{
++	struct hci_smd *hs = priv;
++
++	hci_smd_notify(hs, event, &hs->acl_open);
++}
++
++static int hci_smd_open_dev(struct hci_dev *hdev)
++{
++	set_bit(HCI_RUNNING, &hdev->flags);
++	return 0;
++}
++
++static int hci_smd_close_dev(struct hci_dev *hdev)
++{
++	clear_bit(HCI_RUNNING, &hdev->flags);
++	return 0;
++}
++
++static int hci_smd_send(struct hci_dev *hdev, struct sk_buff *skb)
++{
++	struct hci_smd *hs = hci_get_drvdata(hdev);
++	smd_channel_t *ch;
++	int ret;
++
++	switch (bt_cb(skb)->pkt_type) {
++	case HCI_COMMAND_PKT:
++		ch = hs->cmd_ch;
++		hdev->stat.cmd_tx++;
++		break;
++	case HCI_ACLDATA_PKT:
++		ch = hs->acl_ch;
++		hdev->stat.acl_tx++;
++		break;
++	default:
++		kfree_skb(skb);
++		return -EILSEQ;
++	}
++
++	if (smd_write_avail(ch) < skb->len) {
++		hdev->stat.err_tx++;
++		kfree_skb(skb);
++		return -ENOSPC;
++	}
++
++	ret = smd_write(ch, skb->data, skb->len);
++	if (ret != skb->len) {
++		hdev->stat.err_tx++;
++		kfree_skb(skb);
++		return ret < 0 ? ret : -EIO;
++	}
++
++	hdev->stat.byte_tx += skb->len;
++	kfree_skb(skb);
++	return 0;
++}
++
++static int hci_smd_set_bdaddr(struct hci_dev *hdev, const bdaddr_t *bdaddr)
++{
++	struct sk_buff *skb;
++	u8 cmd[9];
++
++	cmd[0] = EDL_NVM_ACCESS_SET_REQ;
++	cmd[1] = EDL_NVM_TAG_BDADDR;
++	cmd[2] = sizeof(bdaddr_t);
++	memcpy(cmd + 3, bdaddr, sizeof(bdaddr_t));
++
++	skb = __hci_cmd_sync_ev(hdev, EDL_NVM_ACCESS_OPCODE, sizeof(cmd), cmd,
++				HCI_EV_VENDOR, HCI_INIT_TIMEOUT);
++	if (IS_ERR(skb)) {
++		BT_ERR("%s: setting the address failed (%ld)", hdev->name,
++		       PTR_ERR(skb));
++		return PTR_ERR(skb);
++	}
++	kfree_skb(skb);
++	return 0;
++}
++
++/* Register hci0 once WCNSS has opened both channels, remove it when either
++ * closes (WCNSS shutdown or restart). */
++static void hci_smd_state_work(struct work_struct *work)
++{
++	struct hci_smd *hs = container_of(work, struct hci_smd, state_work);
++	struct hci_dev *hdev;
++	bool up = hs->cmd_open && hs->acl_open;
++
++	mutex_lock(&hs->lock);
++	if (up && !hs->registered) {
++		hdev = hci_alloc_dev();
++		if (!hdev)
++			goto out;
++		hdev->bus = HCI_SMD;
++		hdev->open = hci_smd_open_dev;
++		hdev->close = hci_smd_close_dev;
++		hdev->send = hci_smd_send;
++		hdev->set_bdaddr = hci_smd_set_bdaddr;
++		hci_set_drvdata(hdev, hs);
++		SET_HCIDEV_DEV(hdev, &hs->pdev->dev);
++
++		hs->hdev = hdev;
++		if (hci_register_dev(hdev) < 0) {
++			BT_ERR("hci_smd: cannot register the HCI device");
++			hs->hdev = NULL;
++			hci_free_dev(hdev);
++			goto out;
++		}
++		hs->registered = true;
++		BT_INFO("hci_smd: %s registered on %s and %s", hdev->name,
++			CMD_CHANNEL, ACL_CHANNEL);
++	} else if (!up && hs->registered) {
++		hdev = hs->hdev;
++		BT_INFO("hci_smd: WCNSS closed a channel, removing %s",
++			hdev->name);
++		hci_unregister_dev(hdev);
++		tasklet_kill(&hs->rx_task);
++		hs->hdev = NULL;
++		hs->registered = false;
++		hci_free_dev(hdev);
++	}
++out:
++	mutex_unlock(&hs->lock);
++}
++
++/* Open both channels. The SMD core registers the channel's platform device
++ * early, but the channels may not be ready for opening yet: retry. */
++static void hci_smd_open_work(struct work_struct *work)
++{
++	struct hci_smd *hs = container_of(to_delayed_work(work), struct hci_smd,
++					  open_work);
++	int ret;
++
++	if (!hs->cmd_ch) {
++		ret = smd_named_open_on_edge(CMD_CHANNEL, SMD_APPS_WCNSS,
++					     &hs->cmd_ch, hs, hci_smd_notify_cmd);
++		if (ret < 0) {
++			hs->cmd_ch = NULL;
++			goto retry;
++		}
++	}
++
++	ret = smd_named_open_on_edge(ACL_CHANNEL, SMD_APPS_WCNSS, &hs->acl_ch,
++				     hs, hci_smd_notify_acl);
++	if (ret < 0) {
++		hs->acl_ch = NULL;
++		goto retry;
++	}
++
++	if (smd_is_pkt_avail(hs->cmd_ch) < 0 || smd_is_pkt_avail(hs->acl_ch) < 0)
++		dev_warn(&hs->pdev->dev, "channels are not in packet mode\n");
++	dev_info(&hs->pdev->dev, "channels open after %d tries\n",
++		 hs->open_tries + 1);
++	return;
++
++retry:
++	if (hs->open_tries == 0)
++		dev_info(&hs->pdev->dev, "channel not ready (%d), retrying\n", ret);
++	if (++hs->open_tries < OPEN_RETRIES)
++		schedule_delayed_work(&hs->open_work,
++				      msecs_to_jiffies(OPEN_RETRY_MS));
++	else
++		dev_err(&hs->pdev->dev, "cannot open the channels (%d)\n", ret);
++}
++
++static int hci_smd_probe(struct platform_device *pdev)
++{
++	struct hci_smd *hs;
++
++	hs = devm_kzalloc(&pdev->dev, sizeof(*hs), GFP_KERNEL);
++	if (!hs)
++		return -ENOMEM;
++
++	hs->pdev = pdev;
++	mutex_init(&hs->lock);
++	INIT_WORK(&hs->state_work, hci_smd_state_work);
++	INIT_DELAYED_WORK(&hs->open_work, hci_smd_open_work);
++	tasklet_init(&hs->rx_task, hci_smd_rx, (unsigned long)hs);
++
++	hs->ws = wakeup_source_register("hci_smd");
++	if (!hs->ws)
++		return -ENOMEM;
++
++	platform_set_drvdata(pdev, hs);
++	schedule_delayed_work(&hs->open_work, 0);
++	return 0;
++}
++
++static int hci_smd_remove(struct platform_device *pdev)
++{
++	struct hci_smd *hs = platform_get_drvdata(pdev);
++
++	cancel_delayed_work_sync(&hs->open_work);
++	hs->cmd_open = false;
++	hs->acl_open = false;
++	if (hs->acl_ch)
++		smd_close(hs->acl_ch);
++	if (hs->cmd_ch)
++		smd_close(hs->cmd_ch);
++	cancel_work_sync(&hs->state_work);
++	hci_smd_state_work(&hs->state_work);
++	tasklet_kill(&hs->rx_task);
++	wakeup_source_unregister(hs->ws);
++	return 0;
++}
++
++/* The SMD core registers a platform device named after each channel once
++ * the remote side has created it. */
++static struct platform_driver hci_smd_driver = {
++	.probe = hci_smd_probe,
++	.remove = hci_smd_remove,
++	.driver = {
++		.name = CMD_CHANNEL,
++		.owner = THIS_MODULE,
++	},
++};
++
++module_platform_driver(hci_smd_driver);
++
++MODULE_DESCRIPTION("Bluetooth HCI over SMD for Qualcomm WCNSS");
++MODULE_LICENSE("GPL v2");
+-- 
+2.56.0
+
