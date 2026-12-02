@@ -24,6 +24,7 @@ SRC_URI = "git://android.googlesource.com/kernel/msm;branch=android-msm-nemo-3.1
     file://0008-ARM-wire-up-getrandom-syscall.patch \
     file://0009-ARM-8933-1-replace-Sun-Solaris-style-flag-on-section.patch \
     file://0010-vfs-allow-umount-to-handle-mountpoints-without-reval.patch \
+    file://0012-nemo-dts-fix-cont-splash-memblock-reserve.patch \
     file://defconfig \
     file://img_info "
 SRCREV = "3dfd484b0b21fbf4c10fc775cd88e0cfebd4e93a"
