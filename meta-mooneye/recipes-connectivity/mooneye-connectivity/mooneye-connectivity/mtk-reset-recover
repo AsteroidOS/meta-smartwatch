@@ -4,7 +4,9 @@
 # When the combo chip firmware asserts, the WMT driver resets the whole chip.
 # The hci_stp driver does not bring hci0 back by itself afterwards. When the
 # kernel reports a reset, restart bluetoothd and power the adapter back up
-# (only if BlueZ wants it powered).
+# (only if BlueZ wants it powered). The reset also powers off the WLAN
+# function, and the driver's own attempt to bring it back fails or loses the
+# NVRAM record, so let mtk-wifi-recover.service redo it.
 
 HCI="hci0"
 
@@ -19,7 +21,8 @@ powered_in_bluez() {
 }
 
 recover() {
-    log "combo chip was reset, restarting bluetooth"
+    log "combo chip was reset, restarting Wi-Fi and Bluetooth"
+    systemctl restart --no-block mtk-wifi-recover.service
     systemctl restart bluetooth.service
     sleep 5
     for _ in $(seq 1 6); do

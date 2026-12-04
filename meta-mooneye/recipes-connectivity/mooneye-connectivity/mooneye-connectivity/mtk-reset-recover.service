@@ -1,5 +1,5 @@
 [Unit]
-Description=Bring Bluetooth back after an MT6630 whole-chip reset
+Description=Bring Wi-Fi and Bluetooth back after an MT6630 whole-chip reset
 After=bluetooth.service
 Wants=bluetooth.service
 
