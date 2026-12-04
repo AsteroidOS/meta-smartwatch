@@ -1,0 +1,13 @@
+[Unit]
+Description=Bring Wi-Fi and Bluetooth back after an MT6630 whole-chip reset
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/mtk-reset-recover
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

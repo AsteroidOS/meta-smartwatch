@@ -1,0 +1,64 @@
+#!/bin/sh
+# Recover from whole-chip resets of the MediaTek MT6630 (TicWatch E/S, "mooneye").
+#
+# When the combo chip firmware asserts, the WMT driver resets the whole chip.
+# The hci_stp driver does not bring hci0 back by itself afterwards. When the
+# kernel reports a reset, restart bluetoothd and power the adapter back up
+# (only if BlueZ wants it powered). The reset also powers off the WLAN
+# function, and the driver's own attempt to bring it back fails or loses the
+# NVRAM record, so let mtk-wifi-recover.service redo it.
+
+HCI="hci0"
+
+log() { echo "mtk-reset-recover: $*"; }
+
+hci_running() {
+    hciconfig "$HCI" 2>/dev/null | grep -q "UP RUNNING"
+}
+
+powered_in_bluez() {
+    bluetoothctl show 2>/dev/null | grep -q "Powered: yes"
+}
+
+recover() {
+    log "combo chip was reset, restarting Wi-Fi and Bluetooth"
+    systemctl restart --no-block mtk-wifi-recover.service
+    systemctl restart bluetooth.service
+    sleep 5
+    for _ in $(seq 1 6); do
+        hci_running && break
+        # The first attempt after a reset often fails with an I/O error.
+        if powered_in_bluez; then
+            hciconfig "$HCI" up 2>/dev/null
+        else
+            bluetoothctl power on >/dev/null 2>&1
+        fi
+        sleep 3
+    done
+    if hci_running; then
+        log "bluetooth is back"
+    else
+        log "bluetooth did not come back"
+    fi
+}
+
+# React to whole-chip resets reported by the WMT driver. /dev/kmsg must be
+# read one whole record per read(), which the shell's read builtin does not
+# do, so let cat do the reading. A reset floods the kernel log: when the ring
+# buffer overruns the reader, read() fails with EPIPE and cat exits, so start
+# it again. Every open replays the ring buffer from the start, so skip
+# records that were logged before this script started or were already seen.
+last_us=$(awk '{ printf "%d", $1 * 1000000 }' /proc/uptime)
+while true; do
+    cat /dev/kmsg 2>/dev/null
+    sleep 1
+done | while IFS= read -r record; do
+    # Records look like "priority,sequence,timestamp_us,flags;message"; the
+    # kernel logs several a second, so parse without forking.
+    ts=${record#*,}; ts=${ts#*,}; ts=${ts%%,*}
+    [ "${ts:-0}" -gt "$last_us" ] 2>/dev/null || continue
+    last_us=$ts
+    case "$record" in
+        *"whole chip reset end"*) recover ;;
+    esac
+done
