@@ -20,6 +20,11 @@ do_install() {
     install -d ${D}/system/
     cp -r system/* ${D}/system/
 
+    # The device tree routes the microphones to the codec's digital mic
+    # inputs (DMIC1, DMIC2); record from DMIC1.
+    sed -i 's/name="DEC1 MUX" value="ADC1"/name="DEC1 MUX" value="DMIC1"/' \
+        ${D}/system/etc/mixer_paths_msm8909_pm8916.xml
+
     cd ${D}
     ln -s system/vendor vendor
 }
