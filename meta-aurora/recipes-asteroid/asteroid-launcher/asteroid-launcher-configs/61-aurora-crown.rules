@@ -1,0 +1,5 @@
+# The crown's driver (ots_pat9126) reports turns as REL_WHEEL, but
+# petc_input_filter grabs that input node and re-emits its events on a
+# virtual one. Give the virtual node a fixed name for the launcher: its
+# event number depends on the order the modules load in.
+SUBSYSTEM=="input", KERNEL=="event*", DEVPATH=="/devices/virtual/input/*", ATTRS{name}=="pixart_pat9126", SYMLINK+="input/crown"
