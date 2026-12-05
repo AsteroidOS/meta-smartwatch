@@ -33,6 +33,7 @@ SRC_URI = "\
   ${AGM}/google-modules/display/watch/mcu-offload;protocol=https;branch=${KBR};name=mcudisp;destsuffix=src/private/google-modules/display/watch/mcu-offload \
   ${AGM}/google-modules/bluetooth/broadcom;protocol=https;branch=${KBR};name=btbrcm;destsuffix=src/private/google-modules/bluetooth/broadcom \
   ${AGM}/google-modules/wlan/syna/dhd4381;protocol=https;branch=${KBR};name=synadhd;destsuffix=src/private/google-modules/wlan/syna/dhd4381 \
+  ${AGM}/google-modules/rotary-encoders;protocol=https;branch=${KBR};name=rotary;destsuffix=src/private/google-modules/rotary-encoders \
   file://mcu_display-Kbuild \
   file://0004-amplifiers-cs40l26-set-loaded-before-mfd-add-devices.patch \
   file://0005-amplifiers-cl_dsp-return-ENOENT-when-coeff-control-i.patch \
@@ -69,7 +70,9 @@ SRCREV_mcumic = "cf0ae0b466edeb0ff42185b701a9dfcabf054f30"
 # cs40l26 does not bind here. Same CS40L26A (chip ID 0x40A260).
 SRCREV_amplifiers = "06552df7596558c5b9b0fe1ad39fefc4ae116ef7"
 SRCREV_mcudisp = "501680071c16f38dd3cbfdc5ff079965ad2a3fba"
-SRCREV_FORMAT = "audio_display_graphics_securemsm_socmsm_bms_nvttouch_nanohub_mcumic_amplifiers_mcudisp_btbrcm_synadhd"
+# rotary-encoders: ots_pat9126, the crown's PixArt PAT9126 sensor driver.
+SRCREV_rotary = "ed63f4e585bbad8d7f48a3b19fb8088999067cb9"
+SRCREV_FORMAT = "audio_display_graphics_securemsm_socmsm_bms_nvttouch_nanohub_mcumic_amplifiers_mcudisp_btbrcm_synadhd_rotary"
 
 
 # Build against the exact linux-sol kernel (same clang and config, so vermagic,
@@ -94,7 +97,8 @@ KOUT = "${STAGING_KERNEL_BUILDDIR}"
 #
 # Not built, because sol does not need them to boot or lacks the hardware:
 #   video, bt, mm, mmrm, dataipa, datarmnet, datarmnet-ext, Qualcomm WLAN
-#   (sol's is Broadcom), rotary-encoders. Their repos are not fetched.
+#   (sol's is Broadcom), petc_input_filter. Their repos are not fetched, except
+#   rotary-encoders (petc_input_filter's repo) for the crown's ots_pat9126.
 #
 # WLAN and BT are Synaptics/Broadcom on sol, not Qualcomm as on aurora: the DT
 # has /soc/wlan-gpios "android,syna_wlan" and /soc/btbcm "goog,nitrous", and
@@ -114,6 +118,7 @@ EXT_MODULES = "\
   private/msm-google/drivers/power/supply/qcom \
   private/google-modules/soc/msm/drivers/extcon/google \
   private/google-modules/touch/novatek/nt383x0 \
+  private/google-modules/rotary-encoders/ots_pat9126 \
   private/google-modules/bluetooth/broadcom \
   private/google-modules/wlan/syna/dhd4381 \
   private/google-modules/sound/mcu_mic_codec \
@@ -195,6 +200,9 @@ modroot() {
       # synadhd4381.ko, as on stock. BCMDHD_ROOT comes from the bypassed wrapper.
       private/google-modules/wlan/syna/dhd4381)
         echo "CONFIG_BCMDHD=m BCMDHD_ROOT=${S}/private/google-modules/wlan/syna/dhd4381" ;;
+      # ots_pat9126: the crown's rotation sensor.
+      private/google-modules/rotary-encoders/ots_pat9126)
+        echo "CONFIG_INPUT_PIXART_OTS_PAT9126_SWITCH=m" ;;
       # mcu_mic_codec: nanohub headers, as above.
       private/google-modules/sound/mcu_mic_codec)
         echo "CONFIG_SND_SOC_MCU_MIC_CODEC=m EXTRA_CFLAGS=-I${S}/private/google-modules/nanohub" ;;
