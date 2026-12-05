@@ -58,6 +58,7 @@ SRC_URI = "\
   file://0007-wlan-mgmt_txrx-drop-system-wakelock-so-S2R-can-arm-wow.patch \
   file://0008-nanohub-per-channel-receive-quota-and-io_stats.patch \
   file://0009-nanohub-drop-packets-for-channels-nobody-has-open.patch \
+  file://0010-touch-nt38350-report-tap-to-wake-as-a-power-key.patch \
 "
 KBR = "android-msm-eos-5.15-tm-wear-kr3-dr-eos"
 SRCREV_audio       = "78c8eece9b0ee28d887176fe19b3dd77b80ffbdc"
