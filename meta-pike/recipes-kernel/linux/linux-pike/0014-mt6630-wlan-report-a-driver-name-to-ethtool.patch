@@ -1,0 +1,61 @@
+From 2008821727bc28b17bd08e99edddf52312d0a32f Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Sat, 5 Dec 2026 02:35:13 +0100
+Subject: [PATCH] mt6630: wlan: report a driver name to ethtool
+
+Give wlan0 its own ethtool ops with a get_drvinfo that names the driver.
+Without them cfg80211 installs its defaults, whose get_drvinfo reads the
+wiphy's parent device, which this driver never sets, so it would
+dereference NULL.
+
+Upstream-Status: Inappropriate [android vendor kernel]
+---
+ .../drv_wlan/mt6630/wlan/os/linux/gl_init.c    | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/drivers/misc/mediatek/combo/drv_wlan/mt6630/wlan/os/linux/gl_init.c b/drivers/misc/mediatek/combo/drv_wlan/mt6630/wlan/os/linux/gl_init.c
+index 1d0ecd2..b34f4b3 100644
+--- a/drivers/misc/mediatek/combo/drv_wlan/mt6630/wlan/os/linux/gl_init.c
++++ b/drivers/misc/mediatek/combo/drv_wlan/mt6630/wlan/os/linux/gl_init.c
+@@ -759,6 +759,7 @@
+ *                    E X T E R N A L   R E F E R E N C E S
+ ********************************************************************************
+ */
++#include <linux/ethtool.h>
+ #include "gl_os.h"
+ #include "debug.h"
+ #include "wlan_lib.h"
+@@ -2115,6 +2116,22 @@ static VOID wlanNetUnregister(struct wireless_dev *prWdev)
+ 	return;
+ }				/* end of wlanNetUnregister() */
+ 
++/*
++ * cfg80211's default get_drvinfo reads wiphy_dev(wiphy)->driver->name, but
++ * the wiphy has no parent device (set_wiphy_dev() is left out on purpose,
++ * see wlanNetCreate()), so its first ETHTOOL_GDRVINFO on wlan0 would dereference
++ * NULL. cfg80211 only replaces the default ethtool ops, so these stay.
++ */
++static void wlanGetDrvInfo(struct net_device *prDev, struct ethtool_drvinfo *prInfo)
++{
++	strlcpy(prInfo->driver, "mt6630_wlan", sizeof(prInfo->driver));
++}
++
++static const struct ethtool_ops wlan_ethtool_ops = {
++	.get_drvinfo = wlanGetDrvInfo,
++	.get_link = ethtool_op_get_link,
++};
++
+ static const struct net_device_ops wlan_netdev_ops = {
+ 	.ndo_open = wlanOpen,
+ 	.ndo_stop = wlanStop,
+@@ -2289,6 +2306,7 @@ static struct wireless_dev *wlanNetCreate(PVOID pvData)
+ 	*((P_GLUE_INFO_T *) netdev_priv(prGlueInfo->prDevHandler)) = prGlueInfo;
+ #endif
+ 	prGlueInfo->prDevHandler->netdev_ops = &wlan_netdev_ops;
++	prGlueInfo->prDevHandler->ethtool_ops = &wlan_ethtool_ops;
+ #ifdef CONFIG_WIRELESS_EXT
+ 	prGlueInfo->prDevHandler->wireless_handlers = &wext_handler_def;
+ #endif
+-- 
+2.56.0
+
