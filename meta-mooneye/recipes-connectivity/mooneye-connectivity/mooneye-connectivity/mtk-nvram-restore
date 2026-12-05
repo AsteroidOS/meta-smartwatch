@@ -13,8 +13,9 @@
 #   offset 0x0      header, file table entries every 0x8c bytes starting at
 #                   0x34: u32 attr, u32 data offset, u32 size, char path[0x80]
 #   offset 0x20000  file data
-# Each entry's path is checked before it is used; if anything does not match,
-# nothing is written. Existing files are never overwritten.
+# The order of the entries differs between units, so each file is looked up
+# in the table by its path; if it is not there, nothing is written. Existing
+# files are never overwritten.
 
 NVRAM=/dev/disk/by-partlabel/nvram
 DATA=$((0x20000))
@@ -27,13 +28,22 @@ u32() {
     hexdump -s "$1" -n 4 -e '1/4 "%u"' "$NVRAM"
 }
 
-# extract <table entry offset> <expected path> <destination>
+# extract <path> <destination>
 extract() {
     # POSIX sh has no "local": use x_ names so callers' variables survive.
-    x_entry=$1; x_path=$2; x_dest=$3
-    x_found=$(dd if="$NVRAM" bs=1 skip=$((x_entry + 12)) count=${#x_path} 2>/dev/null)
-    if [ "$x_found" != "$x_path" ]; then
-        log "unexpected BinRegion entry at $x_entry (wanted $x_path), skipping"
+    x_path=$1; x_dest=$2; x_entry=
+    for x_i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        x_e=$((0x34 + x_i * 0x8c))
+        # The path is NUL-terminated: read one byte more so that a longer
+        # path with the same beginning does not match.
+        x_found=$(dd if="$NVRAM" bs=1 skip=$((x_e + 12)) count=$((${#x_path} + 1)) 2>/dev/null | tr '\000' '\n')
+        if [ "$x_found" = "$x_path" ]; then
+            x_entry=$x_e
+            break
+        fi
+    done
+    if [ -z "$x_entry" ]; then
+        log "no BinRegion entry for $x_path, skipping"
         return 1
     fi
     x_off=$(u32 $((x_entry + 4)))
@@ -58,11 +68,9 @@ mkdir -p "$APRDEB"
 tmp=$(mktemp -d)
 
 # Wi-Fi: MAC address and calibration, read by the WLAN driver at power-on.
-for f in WIFI:0xc0 WIFI_CUSTOM:0x1d8; do
-    name=${f%%:*}
-    entry=$((${f##*:}))
+for name in WIFI WIFI_CUSTOM; do
     [ -e "$APRDEB/$name" ] && continue
-    if extract "$entry" "$APRDEB/$name" "$tmp/$name" &&
+    if extract "$APRDEB/$name" "$tmp/$name" &&
             cp "$tmp/$name" "$APRDEB/$name" && chmod 0660 "$APRDEB/$name"; then
         log "restored $APRDEB/$name"
     fi
