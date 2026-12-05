@@ -10,13 +10,11 @@ service logd /system/bin/logd
     socket logdr seqpacket 0666 root root
     socket logdw dgram 0222 root root
 
-# Android 8's servicemanager and vndservicemanager abort at once without
-# SELinux, which this kernel doesn't have. init restarted them every 5 s
-# and spun the CPU in between, draining the battery in a few hours.
-# Nothing here can use them anyway, so don't start them.
+# Android 8's servicemanager aborts at once without SELinux, which this
+# kernel doesn't have. Run it with the SELinux stubs, as other Oreo watches do.
 service servicemanager /system/bin/servicemanager
+    setenv LD_PRELOAD /usr/libexec/hal-droid/system/lib/libselinux_stubs.so
     class core
-    disabled
 
 service 662x_launcher /vendor/bin/6620_launcher -m 4 -p /system/etc/firmware/
     class core
@@ -39,6 +37,9 @@ service gralloc-2-0 /vendor/bin/hw/android.hardware.graphics.allocator@2.0-servi
 service memtrack-hal-1-0 /vendor/bin/hw/android.hardware.memtrack@1.0-service
     class core
 
+# vndservicemanager has libselinux linked in statically, so the stubs can't
+# help and it aborts without SELinux. init would restart it every 5 s and keep
+# the CPU busy, and nothing here uses /dev/vndbinder, so don't start it.
 service vndservicemanager /vendor/bin/vndservicemanager /dev/vndbinder
     class core
     disabled

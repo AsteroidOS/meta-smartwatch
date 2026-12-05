@@ -5,6 +5,13 @@ LICENSE = "CLOSED"
 SRC_URI = "https://dl.dropboxusercontent.com/s/ubcsdhlbv09jxxo/system-mooneye.tar.gz"
 SRC_URI[md5sum] = "c1d225bca2257d13724600b3edac0e44"
 SRC_URI[sha256sum] = "9c89cbbd9ececff94467912498b19b239a6b8f6a3a72927cf75d0400e391ac99"
+
+# servicemanager aborts without SELinux, which the mooneye kernel doesn't have.
+# The mooneye system image has no SELinux stubs, so take libselinux_stubs.so
+# (built for Oreo) from the armv7 Oreo hybris tarball other watches use, and
+# LD_PRELOAD it in init.rc. Only that one file is installed.
+SRC_URI += "https://dl.dropboxusercontent.com/s/4d8pkmd62rxl464/hybris-o-msm8909.tar.gz;name=stubs;unpack=0"
+SRC_URI[stubs.sha256sum] = "ddc725dd280d8c5f546ff47f727b67ea99def9a4883edeebfe0edfdc5a61a636"
 PV = "oreo"
 
 PACKAGE_ARCH = "${MACHINE_ARCH}"
@@ -30,6 +37,9 @@ do_install() {
     install -d ${D}${libdir}/pkgconfig
     install -m 0644 ${D}${includedir}/android/android-headers.pc ${D}${libdir}/pkgconfig
     rm ${D}${includedir}/android/android-headers.pc
+
+    tar -xzf ${UNPACKDIR}/hybris-o-msm8909.tar.gz -O usr/libexec/hal-droid/system/lib/libselinux_stubs.so > ${WORKDIR}/libselinux_stubs.so
+    install -D -m 0644 ${WORKDIR}/libselinux_stubs.so ${D}/usr/libexec/hal-droid/system/lib/libselinux_stubs.so
 
     cd ${D}
     ln -s system/vendor vendor
