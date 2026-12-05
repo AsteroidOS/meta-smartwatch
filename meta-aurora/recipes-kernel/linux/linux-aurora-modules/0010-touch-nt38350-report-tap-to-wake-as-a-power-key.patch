@@ -1,0 +1,49 @@
+From da43096db789548dfdda6f72aeae5883edcb8d47 Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Sat, 5 Dec 2026 18:06:26 +0100
+Subject: [PATCH] touch: nt38350: report tap-to-wake as a power key
+
+Report the firmware's tap-to-wake gesture as KEY_POWER, like the letter
+gestures. mce takes a power key from the touchscreen as a double tap and
+wakes the display. tap_wake_as_power=0 reports the gesture as a
+synthetic finger tap.
+
+Upstream-Status: Inappropriate [AsteroidOS: mce wakes on a double tap, Wear OS on a single tap]
+---
+ .../google-modules/touch/novatek/nt38350/nt38350.c  | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/private/google-modules/touch/novatek/nt38350/nt38350.c b/private/google-modules/touch/novatek/nt38350/nt38350.c
+index 9059ca6..3e5aa9c 100644
+--- a/private/google-modules/touch/novatek/nt38350/nt38350.c
++++ b/private/google-modules/touch/novatek/nt38350/nt38350.c
+@@ -751,6 +751,13 @@ Description:
+ return:
+ 	n.a.
+ *******************************************************/
++/*
++ * Report the tap-to-wake gesture as KEY_POWER, which mce takes from a
++ * touchscreen as a double tap. 0 reports it as a synthetic finger tap.
++ */
++static bool tap_wake_as_power = true;
++module_param(tap_wake_as_power, bool, 0644);
++
+ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
+ {
+ 	uint32_t keycode = 0;
+@@ -790,6 +797,12 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
+ 				break;
+ 			}
+ 
++			if (tap_wake_as_power) {
++				NVT_LOG("Gesture : Tap to Wake, reported as KEY_POWER\n");
++				keycode = KEY_POWER;
++				break;
++			}
++
+ 			NVT_LOG("Gesture : Tap to Wake, coordinates instead of keycode.\n");
+ 			/* Send finger down */
+ 			input_mt_slot(ts->input_dev, 0);
+-- 
+2.56.0
+
