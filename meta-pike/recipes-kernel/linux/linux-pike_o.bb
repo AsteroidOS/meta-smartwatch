@@ -25,6 +25,7 @@ SRC_URI = "git://android.googlesource.com/kernel/mediatek;branch=android-mediate
     file://0011-backports-bt-skip-MWS-transport-config-on-MT6630.patch \
     file://0012-backports-Drop-the-trailing-slash-from-BACKPORT_DIR.patch \
     file://0013-backports-Anchor-the-include-paths-to-srctree.patch \
+    file://0014-mt6630-wlan-report-a-driver-name-to-ethtool.patch \
     file://defconfig \
     file://img_info"
 SRCREV = "5f7ba64dbb0f566149f5190db8c229da623a54bb"
