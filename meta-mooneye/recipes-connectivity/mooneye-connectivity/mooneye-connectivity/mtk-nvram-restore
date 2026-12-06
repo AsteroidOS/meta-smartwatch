@@ -1,0 +1,86 @@
+#!/bin/sh
+# Restore the per-unit Wi-Fi configuration of the MediaTek MT6630 from the
+# device's own "nvram" partition.
+#
+# On Android, nvram_daemon restores /data/nvram/... from the BinRegion backup
+# kept in the nvram partition. That does not happen on AsteroidOS, so the WLAN
+# driver finds no /data/nvram/APCFG/APRDEB/WIFI and invents a new MAC address
+# on every power-on (so connman forgets saved networks), without the per-unit
+# TX power calibration. (The Bluetooth address and calibration in
+# /data/BT_Addr come from mooneye-bt-addr.)
+#
+# BinRegion layout (TicWatch E/S, verified against a stock Wear OS backup):
+#   offset 0x0      header, file table entries every 0x8c bytes starting at
+#                   0x34: u32 attr, u32 data offset, u32 size, char path[0x80]
+#   offset 0x20000  file data
+# The order of the entries differs between units, so each file is looked up
+# in the table by its path; if it is not there, nothing is written. Existing
+# files are never overwritten.
+
+NVRAM=/dev/disk/by-partlabel/nvram
+DATA=$((0x20000))
+APRDEB=/data/nvram/APCFG/APRDEB
+
+LOG_TAG=mtk-nvram-restore
+. /usr/share/mooneye-connectivity/mtk-functions
+
+# Wait for the nvram partition's device node.
+# Observed: present on the first check in every boot.
+PARTITION_TRIES=10
+PARTITION_DELAY=1
+
+# Little-endian u32 at the given byte offset (BusyBox od lacks -j/-N, use hexdump).
+u32() {
+    hexdump -s "$1" -n 4 -e '1/4 "%u"' "$NVRAM"
+}
+
+# extract <path> <destination>
+extract() {
+    # POSIX sh has no "local": use x_ names so callers' variables survive.
+    x_path=$1; x_dest=$2; x_entry=
+    # Both known units have 7 entries (slots 0-6); the slots after them hold
+    # 0xff, then zeros. No entry count in the header is known, so look at a
+    # fixed number of slots, with room to spare.
+    for x_i in $(seq 0 15); do
+        x_e=$((0x34 + x_i * 0x8c))
+        # The path is NUL-terminated: read one byte more so that a longer
+        # path with the same beginning does not match.
+        x_found=$(dd if="$NVRAM" bs=1 skip=$((x_e + 12)) count=$((${#x_path} + 1)) 2>/dev/null | tr '\000' '\n')
+        if [ "$x_found" = "$x_path" ]; then
+            x_entry=$x_e
+            break
+        fi
+    done
+    if [ -z "$x_entry" ]; then
+        log "no BinRegion entry for $x_path, skipping"
+        return 1
+    fi
+    x_off=$(u32 $((x_entry + 4)))
+    x_size=$(u32 $((x_entry + 8)))
+    case "$x_off$x_size" in
+        ''|*[!0-9]*) log "could not read BinRegion entry for $x_path"; return 1 ;;
+    esac
+    if [ "$x_size" -eq 0 ] || [ "$x_size" -gt 4096 ]; then
+        log "implausible size $x_size for $x_path"
+        return 1
+    fi
+    dd if="$NVRAM" of="$x_dest" bs=1 skip=$((DATA + x_off)) count="$x_size" 2>/dev/null &&
+        [ "$(wc -c < "$x_dest")" -eq "$x_size" ]
+}
+
+retry "$PARTITION_TRIES" "$PARTITION_DELAY" "nvram partition present" \
+    [ -b "$NVRAM" ] || exit 0
+mkdir -p "$APRDEB"
+tmp=$(mktemp -d)
+
+# Wi-Fi: MAC address and calibration, read by the WLAN driver at power-on.
+for name in WIFI WIFI_CUSTOM; do
+    [ -e "$APRDEB/$name" ] && continue
+    if extract "$APRDEB/$name" "$tmp/$name" &&
+            cp "$tmp/$name" "$APRDEB/$name" && chmod 0660 "$APRDEB/$name"; then
+        log "restored $APRDEB/$name"
+    fi
+done
+
+rm -rf "$tmp"
+exit 0
