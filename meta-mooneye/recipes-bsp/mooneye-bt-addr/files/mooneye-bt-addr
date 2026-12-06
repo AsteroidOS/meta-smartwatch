@@ -1,11 +1,20 @@
 #!/bin/sh
 # mooneye-bt-addr: give the MT6630 its factory Bluetooth address and RF calibration.
-# The HCI_STP driver reads its 36-byte btradio_conf_data from /data/BT_Addr when BT powers on, and otherwise
-# falls back to MediaTek's defaults (address 00:00:46:66:20:01). The factory record sits in the "nvram" eMMC
-# partition at offset 0x20202, behind an "aa fe" record marker. Copy it once; replace only a missing file or one
-# that still holds a default address, so a deliberate override survives.
+#
+# When Bluetooth powers on, the HCI_STP driver reads a 36-byte record (btradio_conf_data) from /data/BT_Addr:
+# the 6-byte address, a 2-byte voice setting (60 00 in factory records) and 28 bytes of radio calibration.
+# Without the file it uses MediaTek's defaults: the shared address 00:00:46:66:20:01 and generic radio values.
+#
+# The factory copy of that record is in the "nvram" eMMC partition. Two layouts are known on mooneye:
+#   - at offset 0x20202, directly after the 2-byte record marker "aa fe" at 0x20200;
+#   - at offset 0x20000 with no marker (some units have no "aa fe" anywhere in the partition, and stock Wear OS
+#     used the address found there).
+# The marked layout is checked first, then the bare one. A record is used only if its voice setting is 60 00
+# and its address is neither blank nor MediaTek's default, so other data at one of these offsets is ignored.
+#
+# The record is copied once. An existing /data/BT_Addr is replaced only if it still holds MediaTek's default
+# address, so an address that was set on purpose is left alone.
 CFG=/data/BT_Addr
-OFF=$((0x20202))
 cur=$(od -An -tx1 -N6 "$CFG" 2>/dev/null | tr -d ' \n')
 case "$cur" in
   ""|00004666*) ;;
@@ -15,19 +24,32 @@ part=$(grep -l '^PARTNAME=nvram$' /sys/block/mmcblk0/mmcblk0p*/uevent 2>/dev/nul
 [ -n "$part" ] || { echo "mooneye-bt-addr: no nvram partition"; exit 0; }
 dev=/dev/$(basename "$(dirname "$part")"); [ -b "$dev" ] || dev=/dev/block/$(basename "$(dirname "$part")")
 tmp=/run/mooneye-bt-addr.$$
-dd if="$dev" bs=1 skip=$((OFF - 2)) count=38 2>/dev/null > "$tmp.raw"
-marker=$(od -An -tx1 -N2 "$tmp.raw" | tr -d ' \n')
-tail -c 36 "$tmp.raw" > "$tmp"; rm -f "$tmp.raw"
-addr=$(od -An -tx1 -N6 "$tmp" | tr -d ' \n')
-voice=$(od -An -tx1 -j6 -N2 "$tmp" | tr -d ' \n')
-if [ "$marker" != aafe ] || [ "$voice" != 6000 ]; then
-  echo "mooneye-bt-addr: no BT record at $OFF in $dev (marker $marker voice $voice)"; rm -f "$tmp"; exit 0
+
+# try_record OFFSET MARKER: copy the 36-byte record at OFFSET in $dev to $tmp and set $addr. MARKER is the hex
+# the 2 bytes just before the record must hold, or "-" if the layout has no marker. Fails if the record is not
+# a plausible factory record.
+try_record() {
+  # One read covers both: 38 bytes from OFFSET-2 are the 2 marker bytes followed by the 36-byte record.
+  dd if="$dev" bs=1 skip=$(($1 - 2)) count=38 2>/dev/null > "$tmp.raw"
+  marker=$(od -An -tx1 -N2 "$tmp.raw" | tr -d ' \n')
+  tail -c 36 "$tmp.raw" > "$tmp"; rm -f "$tmp.raw"
+  addr=$(od -An -tx1 -N6 "$tmp" | tr -d ' \n')
+  voice=$(od -An -tx1 -j6 -N2 "$tmp" | tr -d ' \n')
+  if [ "$2" != - ] && [ "$marker" != "$2" ]; then
+    echo "mooneye-bt-addr: no BT record at $1 (marker $marker)"; return 1
+  fi
+  [ "$voice" = 6000 ] || { echo "mooneye-bt-addr: no BT record at $1 (voice $voice)"; return 1; }
+  case "$addr" in
+    000000000000|ffffffffffff|00004666*) echo "mooneye-bt-addr: no factory address at $1 ($addr)"; return 1 ;;
+  esac
+}
+
+if try_record $((0x20202)) aafe; then found=$((0x20202))
+elif try_record $((0x20000)) -; then found=$((0x20000))
+else rm -f "$tmp"; exit 0
 fi
-case "$addr" in
-  000000000000|ffffffffffff|00004666*) echo "mooneye-bt-addr: no factory address ($addr)"; rm -f "$tmp"; exit 0 ;;
-esac
 # /data is not in the image. On a first boot it only appears after Android's init, which starts after this
 # unit, has run MediaTek's services (nvram_daemon fills /data/nvram). Create it the way it ends up there:
 # mode 0771, group 1000.
 [ -d /data ] || { mkdir -m 0771 /data && chgrp 1000 /data; } || { rm -f "$tmp"; exit 1; }
-mv "$tmp" "$CFG" && echo "mooneye-bt-addr: $CFG <- factory address $addr from $dev"
+mv "$tmp" "$CFG" && echo "mooneye-bt-addr: $CFG <- factory address $addr from $dev at $found"
