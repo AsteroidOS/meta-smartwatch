@@ -7,52 +7,83 @@
 # by Android init) has initialised the connectivity drivers, and the write only
 # takes effect once 6620_launcher has brought the chip up, so wait and retry.
 
-log() { echo "mtk-wifi-enabler: $*"; }
+LOG_TAG=mtk-wifi-enabler
+. /usr/share/mooneye-connectivity/mtk-functions
 
-for i in $(seq 1 90); do
-    [ -c /dev/wmtWifi ] && break
-    sleep 1
-done
-if [ ! -c /dev/wmtWifi ]; then
-    log "/dev/wmtWifi did not appear, giving up"
-    exit 1
-fi
+# Wait for /dev/wmtWifi, created once wmt_loader has run.
+# Observed: present on the second check (about 1.4 s after the service
+# started) at boot, and on the first check after a reset.
+WMTWIFI_TRIES=10
+WMTWIFI_DELAY=1
+# After a reset, give the driver's own WLAN power-on time to finish.
+# Observed: it ended 3.9 s and 1.0 s after the two resets ended.
+DRIVER_SETTLE=12
+# Wait for wlan0 to go away after powering WLAN off.
+# Observed: gone on the first check every time.
+WLAN_OFF_TRIES=10
+WLAN_OFF_DELAY=1
+# Hand the NVRAM record to the driver.
+# Observed: accepted on the first try every time.
+NVRAM_TRIES=10
+NVRAM_DELAY=1
+# Wait for wlan0 after writing 1 to /dev/wmtWifi.
+# Observed: 2.8 s, 3.5 s and 4.3 s at boot; under 1 s after a reset.
+WLAN_ON_TRIES=15
+WLAN_ON_DELAY=1
+# Write 1 to /dev/wmtWifi again if wlan0 didn't appear.
+# Observed: the first write worked every time; the second and third are spare.
+POWER_ON_ATTEMPTS=3
+# Set the wake-on-WLAN trigger.
+# Observed: set on the first try every time.
+WOWLAN_TRIES=10
+WOWLAN_DELAY=1
+# Wait for connman to power the wifi technology, asking again on each check.
+# Observed: 10 s, 10.5 s, 23 s and 29 s after wlan0 appeared at boot (one of
+# these from an earlier boot on 12/05/2026); right away after a reset.
+CONNMAN_TRIES=30
+CONNMAN_DELAY=3
+
+retry "$WMTWIFI_TRIES" "$WMTWIFI_DELAY" "/dev/wmtWifi present" \
+    [ -c /dev/wmtWifi ] || exit 1
 
 # After a whole-chip reset the driver tries to power WLAN back on by itself.
 # That fails or brings wlan0 up without the NVRAM record (random MAC address,
 # no calibration), so power it off and bring it up again the normal way.
 if [ "$1" = "--after-reset" ]; then
-    sleep 10
+    sleep "$DRIVER_SETTLE"
     echo 0 > /dev/wmtWifi 2>/dev/null
-    for i in $(seq 1 10); do
-        [ -e /sys/class/net/wlan0 ] || break
-        sleep 1
-    done
+    retry "$WLAN_OFF_TRIES" "$WLAN_OFF_DELAY" "wlan0 gone" \
+        [ ! -e /sys/class/net/wlan0 ]
     log "recovering Wi-Fi after a whole-chip reset"
 fi
 
-wifi_powered_in_connman() {
+# connman tries to power the wifi technology as soon as wlan0 shows up, which
+# is before the driver is ready, and does not retry. Ask again until it is
+# powered.
+wifi_enabled_in_connman() {
     connmanctl technologies 2>/dev/null |
-        sed -n '/technology\/wifi/,/^\//p' | grep -q "Powered = True"
+        sed -n '/technology\/wifi/,/^\//p' | grep -q "Powered = True" &&
+        return 0
+    connmanctl enable wifi >/dev/null 2>&1
+    return 1
 }
 
-# connman tries to power the wifi technology as soon as wlan0 shows up, which
-# is before the driver is ready, and does not retry. Enable it again unless the
-# user switched Wi-Fi off (connman then saves Enable=false for WiFi).
+# Leave Wi-Fi off if the user switched it off (connman then saves
+# Enable=false for WiFi).
 enable_in_connman() {
     if sed -n '/^\[WiFi\]/,/^\[/p' /var/lib/connman/settings 2>/dev/null |
             grep -q "^Enable=false"; then
         log "Wi-Fi is disabled in connman, leaving it off"
         return 0
     fi
-    for i in $(seq 1 30); do
-        sleep 3
-        wifi_powered_in_connman && { log "Wi-Fi is enabled in connman"; return 0; }
-        case $i in
-            2|8|16) connmanctl enable wifi >/dev/null 2>&1 ;;
-        esac
-    done
-    log "could not enable Wi-Fi in connman"
+    retry "$CONNMAN_TRIES" "$CONNMAN_DELAY" "Wi-Fi powered in connman" \
+        wifi_enabled_in_connman
+}
+
+power_on_wlan() {
+    echo 1 > /dev/wmtWifi 2>/dev/null
+    retry "$WLAN_ON_TRIES" "$WLAN_ON_DELAY" "wlan0 present" \
+        [ -e /sys/class/net/wlan0 ]
 }
 
 # Hand the per-unit NVRAM record (MAC address, calibration) to the driver
@@ -60,32 +91,17 @@ enable_in_connman() {
 # Without it the driver makes up a new MAC address on every power-on.
 NVRAM=/data/nvram/APCFG/APRDEB/WIFI
 if [ -e "$NVRAM" ]; then
-    for i in $(seq 1 10); do
-        mtk-wifi-nvram "$NVRAM" && break
-        sleep 1
-    done
+    retry "$NVRAM_TRIES" "$NVRAM_DELAY" "NVRAM record handed over" \
+        mtk-wifi-nvram "$NVRAM"
 else
     log "$NVRAM missing, the driver will use a random MAC address"
 fi
 
-for attempt in $(seq 1 12); do
-    echo 1 > /dev/wmtWifi 2>/dev/null
-    for i in $(seq 1 10); do
-        if [ -e /sys/class/net/wlan0 ]; then
-            log "wlan0 is present (attempt $attempt)"
-            # Without a wake-on-WLAN trigger, cfg80211 disconnects on every
-            # suspend attempt, which wakes the chip and aborts the suspend:
-            # autosleep then retries endlessly and the watch never sleeps.
-            for i in $(seq 1 5); do
-                mtk-wifi-wowlan wlan0 && break
-                sleep 1
-            done
-            enable_in_connman
-            exit 0
-        fi
-        sleep 1
-    done
-done
+retry "$POWER_ON_ATTEMPTS" 0 "WLAN powered on" power_on_wlan || exit 1
 
-log "wlan0 did not appear"
-exit 1
+# Without a wake-on-WLAN trigger, cfg80211 disconnects on every suspend
+# attempt, which wakes the chip and aborts the suspend: autosleep then
+# retries endlessly and the watch never sleeps.
+retry "$WOWLAN_TRIES" "$WOWLAN_DELAY" "wake-on-WLAN set" mtk-wifi-wowlan wlan0
+enable_in_connman
+exit 0

@@ -10,7 +10,23 @@
 
 HCI="hci0"
 
-log() { echo "mtk-reset-recover: $*"; }
+LOG_TAG=mtk-reset-recover
+. /usr/share/mooneye-connectivity/mtk-functions
+
+# Pause after bluetoothd has restarted, before the first check, so it can set
+# up the adapter. Observed: after the second reset, hci0 was running at the
+# first check, 5 s after bluetoothd started.
+BT_SETTLE=5
+# Wait for hci0 to run again.
+# Observed: up 22 s after the reset ended, because the first Bluetooth
+# power-on timed out in the firmware and set off a second whole-chip reset;
+# after that second reset, up on the first check. 12/04/2026 test: up after
+# about 20 s.
+BT_TRIES=22
+BT_DELAY=3
+# Pause before reading /dev/kmsg again when cat exits.
+# Not tuned: it only keeps a failing cat from spinning.
+KMSG_RETRY_DELAY=1
 
 hci_running() {
     hciconfig "$HCI" 2>/dev/null | grep -q "UP RUNNING"
@@ -20,26 +36,24 @@ powered_in_bluez() {
     bluetoothctl show 2>/dev/null | grep -q "Powered: yes"
 }
 
+# The first power-on after a reset often fails (the firmware doesn't answer,
+# which can trigger another whole-chip reset), so keep asking until hci0 runs.
+bluetooth_up() {
+    hci_running && return 0
+    if powered_in_bluez; then
+        hciconfig "$HCI" up 2>/dev/null
+    else
+        bluetoothctl power on >/dev/null 2>&1
+    fi
+    return 1
+}
+
 recover() {
     log "combo chip was reset, restarting Wi-Fi and Bluetooth"
     systemctl restart --no-block mtk-wifi-recover.service
     systemctl restart bluetooth.service
-    sleep 5
-    for _ in $(seq 1 6); do
-        hci_running && break
-        # The first attempt after a reset often fails with an I/O error.
-        if powered_in_bluez; then
-            hciconfig "$HCI" up 2>/dev/null
-        else
-            bluetoothctl power on >/dev/null 2>&1
-        fi
-        sleep 3
-    done
-    if hci_running; then
-        log "bluetooth is back"
-    else
-        log "bluetooth did not come back"
-    fi
+    sleep "$BT_SETTLE"
+    retry "$BT_TRIES" "$BT_DELAY" "Bluetooth up" bluetooth_up
 }
 
 # React to whole-chip resets reported by the WMT driver. /dev/kmsg must be
@@ -48,10 +62,12 @@ recover() {
 # buffer overruns the reader, read() fails with EPIPE and cat exits, so start
 # it again. Every open replays the ring buffer from the start, so skip
 # records that were logged before this script started or were already seen.
-last_us=$(awk '{ printf "%d", $1 * 1000000 }' /proc/uptime)
+# BusyBox awk caps %d at 2^31 - 1 (about 36 minutes in microseconds); %.0f
+# doesn't.
+last_us=$(awk '{ printf "%.0f", $1 * 1000000 }' /proc/uptime)
 while true; do
     cat /dev/kmsg 2>/dev/null
-    sleep 1
+    sleep "$KMSG_RETRY_DELAY"
 done | while IFS= read -r record; do
     # Records look like "priority,sequence,timestamp_us,flags;message"; the
     # kernel logs several a second, so parse without forking.

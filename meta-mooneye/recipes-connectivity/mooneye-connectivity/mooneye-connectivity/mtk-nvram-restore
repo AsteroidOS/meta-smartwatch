@@ -21,7 +21,13 @@ NVRAM=/dev/disk/by-partlabel/nvram
 DATA=$((0x20000))
 APRDEB=/data/nvram/APCFG/APRDEB
 
-log() { echo "mtk-nvram-restore: $*"; }
+LOG_TAG=mtk-nvram-restore
+. /usr/share/mooneye-connectivity/mtk-functions
+
+# Wait for the nvram partition's device node.
+# Observed: present on the first check in every boot.
+PARTITION_TRIES=10
+PARTITION_DELAY=1
 
 # Little-endian u32 at the given byte offset (BusyBox od lacks -j/-N, use hexdump).
 u32() {
@@ -32,7 +38,10 @@ u32() {
 extract() {
     # POSIX sh has no "local": use x_ names so callers' variables survive.
     x_path=$1; x_dest=$2; x_entry=
-    for x_i in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    # Both known units have 7 entries (slots 0-6); the slots after them hold
+    # 0xff, then zeros. No entry count in the header is known, so look at a
+    # fixed number of slots, with room to spare.
+    for x_i in $(seq 0 15); do
         x_e=$((0x34 + x_i * 0x8c))
         # The path is NUL-terminated: read one byte more so that a longer
         # path with the same beginning does not match.
@@ -59,11 +68,8 @@ extract() {
         [ "$(wc -c < "$x_dest")" -eq "$x_size" ]
 }
 
-for _ in $(seq 1 30); do
-    [ -b "$NVRAM" ] && break
-    sleep 1
-done
-[ -b "$NVRAM" ] || { log "no nvram partition"; exit 0; }
+retry "$PARTITION_TRIES" "$PARTITION_DELAY" "nvram partition present" \
+    [ -b "$NVRAM" ] || exit 0
 mkdir -p "$APRDEB"
 tmp=$(mktemp -d)
 

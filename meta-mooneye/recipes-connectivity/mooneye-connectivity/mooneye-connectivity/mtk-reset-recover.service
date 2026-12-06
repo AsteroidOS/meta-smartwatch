@@ -6,6 +6,8 @@ Wants=bluetooth.service
 [Service]
 Type=simple
 ExecStart=/usr/bin/mtk-reset-recover
+# Not tuned: a crashed watcher misses resets until it is back, and 10 s keeps
+# a script that fails at once from restarting in a tight loop.
 Restart=always
 RestartSec=10
 

@@ -2,6 +2,7 @@ DESCRIPTION = "NVRAM restore, Wi-Fi enabler and chip reset recovery for the Medi
 PR = "r0"
 SRC_URI = "file://mtk-wifi-nvram.c \
            file://mtk-wifi-wowlan.c \
+           file://mtk-functions \
            file://mtk-nvram-restore \
            file://mtk-nvram-restore.service \
            file://mtk-wifi-enabler \
@@ -29,6 +30,7 @@ do_install() {
     install -m 0755 mtk-nvram-restore ${D}${bindir}
     install -m 0755 mtk-wifi-enabler ${D}${bindir}
     install -m 0755 mtk-reset-recover ${D}${bindir}
+    install -D -m 0644 mtk-functions ${D}${datadir}/mooneye-connectivity/mtk-functions
 
     install -d ${D}/etc/systemd/system/multi-user.target.wants/
     install -m 0644 mtk-nvram-restore.service ${D}/etc/systemd/system/
@@ -46,4 +48,4 @@ do_install() {
     ln -s /dev/null ${D}/etc/systemd/system/systemd-resolved.service
 }
 
-FILES:${PN} = "${bindir} /etc/systemd/system"
+FILES:${PN} = "${bindir} ${datadir}/mooneye-connectivity /etc/systemd/system"
