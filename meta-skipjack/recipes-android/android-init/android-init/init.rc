@@ -14,6 +14,17 @@ on init
     mkdir /data/
     mkdir /data/system
     mkdir /data/system/gps
+    mkdir /data/vendor 0771 root root
+    mkdir /data/vendor/location 0770 1021 1021
+    mkdir /data/vendor/location/mq 0770 1021 1021
+    mkdir /data/vendor/location/xtwifi 0770 1021 1021
+    mkdir /data/vendor/location/gpsone_d 0770 root 1021
+    mkdir /data/vendor/location/quipc 0770 1021 root
+    mkdir /data/vendor/location/gsiff 0770 1021 1021
+    mkdir /data/misc 01771 root root
+    mkdir /data/misc/location 0770 1021 1021
+    mkdir /dev/socket/qmux_gps 0770 1021 1021
+    chmod 2770 /dev/socket/qmux_gps
 
     setprop init.svc.bluetooth running
 
@@ -68,3 +79,8 @@ service wcnss_service /vendor/bin/wcnss_service
 
 service vendor.gnss_service /vendor/bin/hw/android.hardware.gnss@1.0-service
     class hal
+
+# loc_launcher starts as root, drops to the gps user (1021) and starts xtra-daemon.
+service loc_launcher /vendor/bin/loc_launcher
+    class hal
+    group 1021 3003 2002 1010

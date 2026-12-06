@@ -2,9 +2,9 @@ inherit gettext
 
 SUMMARY = "Downloads the TicWatch C2+ system folders and installs them for libhybris"
 LICENSE = "CLOSED"
-SRC_URI = "https://mosushi.de/misc/system-skipjack.tar.gz"
-SRC_URI[md5sum] = "4a381613e21a029225aed624b70dc97e"
-SRC_URI[sha256sum] = "3e854b7cc1a9caa1209c463f6f0ee7582dbd6d9537a180e55899dd4e4fb97d28"
+SRC_URI = "https://mowerk.net/asteroidos/skipjack/system-skipjack-gnss.tar.gz"
+SRC_URI[md5sum] = "883a4479d82439906bf7662c63a5c515"
+SRC_URI[sha256sum] = "d9b6edf841f7b8f9c9b76cc12f3c99b4264d962e0d3f003e03192174c3e27d63"
 PV = "pie"
 
 PACKAGE_ARCH = "${MACHINE_ARCH}"
