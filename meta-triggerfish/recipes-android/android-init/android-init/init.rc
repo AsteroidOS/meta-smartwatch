@@ -21,8 +21,19 @@ on init
     mkdir /data/system/
     mkdir /data/system/gps/
 
+    # The Bluetooth HAL takes its address from this property.
+    setprop persist.vendor.service.bdroid.bdaddr ${ro.boot.vendor.btmacaddr}
+
     class_start core
     class_start hal
 
 service rmt_storage /vendor/bin/rmt_storage
     class core
+
+service vendor.bluetooth-1-0-qti /vendor/bin/hw/android.hardware.bluetooth@1.0-service-qti
+    class hal
+
+service wcnss_service /vendor/bin/wcnss_service
+    class core
+    user root
+    oneshot
