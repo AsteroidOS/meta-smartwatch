@@ -1,0 +1,3 @@
+# The audio HAL runs inside pulseaudio as the user, which is in the audio
+# group: it needs the calibration nodes and the speaker amplifier.
+KERNEL=="msm_audio_cal|msm_rtac|msm_hweffects|aw882xx_smartpa|avtimer", GROUP="audio", MODE="0660"
