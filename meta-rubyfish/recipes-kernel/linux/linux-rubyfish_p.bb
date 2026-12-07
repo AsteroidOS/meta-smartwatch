@@ -11,7 +11,6 @@ COMPATIBLE_MACHINE = "rubyfish"
 SRC_URI = " git://github.com/mobvoi/mobvoi-ticwatch-kernel;branch=mobvoi-android-msm-rover-4.9;protocol=https \
     file://defconfig \
     file://img_info \
-    file://0001-Disable-tracing.patch \
     file://0002-ARM-8933-1-replace-Sun-Solaris-style-flag-on-section.patch \
     file://0003-initramfs-Don-t-skip-initramfs.patch \
     file://0004-dts-Add-stock-rubyfish-device-tree.patch \

@@ -48,6 +48,34 @@ on init
 
     mkdir /data/
 
+    # Audio: the stock modules, in dependency order, then the audio DSP.
+    insmod /vendor/lib/modules/audio_q6_notifier.ko
+    insmod /vendor/lib/modules/audio_apr.ko
+    insmod /vendor/lib/modules/audio_q6.ko
+    insmod /vendor/lib/modules/audio_AW882xx.ko
+    insmod /vendor/lib/modules/audio_adsp_loader.ko
+    insmod /vendor/lib/modules/audio_usf.ko
+    insmod /vendor/lib/modules/audio_platform.ko
+    insmod /vendor/lib/modules/audio_native.ko
+    insmod /vendor/lib/modules/audio_pinctrl_wcd.ko
+    insmod /vendor/lib/modules/audio_swr.ko
+    insmod /vendor/lib/modules/audio_swr_ctrl.ko
+    insmod /vendor/lib/modules/audio_hdmi.ko
+    insmod /vendor/lib/modules/audio_wcd_core.ko
+    insmod /vendor/lib/modules/audio_wcd9xxx.ko
+    insmod /vendor/lib/modules/audio_wsa881x.ko
+    insmod /vendor/lib/modules/audio_wsa881x_analog.ko
+    insmod /vendor/lib/modules/audio_mbhc.ko
+    insmod /vendor/lib/modules/audio_stub.ko
+    insmod /vendor/lib/modules/audio_digital_cdc.ko
+    insmod /vendor/lib/modules/audio_analog_cdc.ko
+    insmod /vendor/lib/modules/audio_wcd_cpe.ko
+    insmod /vendor/lib/modules/audio_cpe_lsm.ko
+    insmod /vendor/lib/modules/audio_wcd9335.ko
+    insmod /vendor/lib/modules/audio_machine.ko
+    insmod /vendor/lib/modules/audio_machine_ext.ko
+    write /sys/kernel/boot_adsp/boot 1
+
     # GNSS (Broadcom BCM4775): lhd drives the chip, gpsd serves the GNSS HAL.
     mkdir /data/vendor/gps 0770 gps system
     mkdir /data/vendor/gps/log 0750 gps system
