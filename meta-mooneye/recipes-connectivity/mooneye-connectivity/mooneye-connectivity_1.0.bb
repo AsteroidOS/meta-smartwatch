@@ -11,7 +11,7 @@ S = "${UNPACKDIR}"
 PACKAGE_ARCH = "${MACHINE_ARCH}"
 COMPATIBLE_MACHINE = "mooneye"
 
-RDEPENDS:${PN} = "connman-client"
+RDEPENDS:${PN} = "connman-client iw"
 
 do_install() {
     install -d ${D}${bindir}
