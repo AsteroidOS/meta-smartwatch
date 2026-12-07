@@ -1,0 +1,43 @@
+From: moWerk <mo@mowerk.net>
+Subject: [PATCH] Bluetooth: hci_request: only add Flags and Tx Power when they
+ fit
+
+create_instance_adv_data() adds a Flags field (always when BR/EDR is
+disabled) and a Tx Power field to an instance's advertising data, but
+mgmt only reserves room for them in some cases. With a full instance the
+result overflowed the 31-byte buffer in __hci_req_update_adv_data().
+Leave either field out when it doesn't fit.
+
+Upstream-Status: Backport [6f5fb689fdf8, 47c03902269a, adapted to hci_request.c]
+---
+--- a/net/bluetooth/hci_request.c
++++ b/net/bluetooth/hci_request.c
+@@ -1113,9 +1113,11 @@
+ 			flags |= mgmt_get_adv_discov_flags(hdev);
+ 
+ 		/* If flags would still be empty, then there is no need to
+-		 * include the "Flags" AD field".
++		 * include the "Flags" AD field". Leave it out if it doesn't
++		 * fit with the instance's own data.
+ 		 */
+-		if (flags) {
++		if (flags && 3 + (adv_instance ? adv_instance->adv_data_len : 0) <=
++			     HCI_MAX_AD_LENGTH) {
+ 			ptr[0] = 0x02;
+ 			ptr[1] = EIR_FLAGS;
+ 			ptr[2] = flags;
+@@ -1132,9 +1134,12 @@
+ 		ptr += adv_instance->adv_data_len;
+ 	}
+ 
+-	/* Provide Tx Power only if we can provide a valid value for it */
++	/* Provide Tx Power only if we can provide a valid value for it and
++	 * it fits.
++	 */
+ 	if (hdev->adv_tx_power != HCI_TX_POWER_INVALID &&
+-	    (instance_flags & MGMT_ADV_FLAG_TX_POWER)) {
++	    (instance_flags & MGMT_ADV_FLAG_TX_POWER) &&
++	    ad_len + 3 <= HCI_MAX_AD_LENGTH) {
+ 		ptr[0] = 0x02;
+ 		ptr[1] = EIR_TX_POWER;
+ 		ptr[2] = (u8)hdev->adv_tx_power;
