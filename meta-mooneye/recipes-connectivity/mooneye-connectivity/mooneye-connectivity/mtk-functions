@@ -1,0 +1,28 @@
+# Shared by the mooneye-connectivity scripts. Set LOG_TAG, then source this.
+
+log() { echo "$LOG_TAG: $*"; }
+
+# retry <tries> <delay> <what> <command> [<argument>...]
+#
+# Run the command until it succeeds, at most <tries> times, <delay> seconds
+# apart, and log how many tries <what> took. Returns 1 if it gave up.
+# Runs in a subshell, so the command can use retry itself and no variables
+# leak; a command that sets variables for the caller can't be retried here.
+#
+# The limits passed to it are set at the top of each script: about 3x the
+# slowest time observed on a TicWatch E, and at least 10 seconds. "Observed"
+# there means 3 cold boots and 1 forced whole-chip reset (which set off a
+# second reset) on 12/05/2026, unless the comment says otherwise.
+retry() (
+    tries=$1; delay=$2; what=$3; shift 3
+    i=1
+    while ! "$@"; do
+        if [ "$i" -ge "$tries" ]; then
+            log "$what: gave up after $tries tries"
+            return 1
+        fi
+        i=$((i + 1))
+        sleep "$delay"
+    done
+    log "$what: try $i of $tries"
+)

@@ -2,6 +2,12 @@ on init
     load_all_props
     setprop ro.board.platform mt2601
     chown system root /sys/class/timed_output/vibrator/enable
+    # nvram_daemon restores the per-unit NVRAM records (Wi-Fi MAC address and
+    # calibration, Bluetooth, GPS) from the nvram partition, but only if
+    # /data/nvram exists when it starts. On a freshly flashed watch it doesn't,
+    # and nvram_daemon writes default records instead.
+    mkdir /data 0771 root system
+    mkdir /data/nvram 0771 root system
     class_start core
 
 service logd /system/bin/logd
