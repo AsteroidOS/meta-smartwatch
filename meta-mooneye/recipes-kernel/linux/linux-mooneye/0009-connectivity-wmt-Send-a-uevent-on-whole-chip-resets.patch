@@ -1,0 +1,85 @@
+From e4db3763e9bcfd96c0e9b2aa7ed627f7a6063c18 Mon Sep 17 00:00:00 2001
+From: scanunicco <Scanuproductions@gmail.com>
+Date: Sun, 6 Dec 2026 10:31:52 -0800
+Subject: [PATCH 09/10] connectivity: wmt: Send a uevent on whole-chip resets
+
+When the combo chip firmware asserts, the WMT driver resets the whole
+chip and tells its sub-drivers. Bluetooth and Wi-Fi then need userspace
+to bring them back, but nothing tells userspace that a reset happened.
+
+Send a change uevent on the stpwmt device when a reset starts and ends,
+with WMT_RESET=start, end or fail, so that a udev rule can react.
+
+Upstream-Status: Inappropriate [android vendor kernel]
+---
+ .../common/common_main/core/wmt_lib.c         |  1 +
+ .../common_main/linux/include/wmt_dev.h       |  1 +
+ .../common/common_main/linux/wmt_dev.c        | 28 +++++++++++++++++++
+ 3 files changed, 30 insertions(+)
+
+diff --git a/drivers/misc/mediatek/connectivity/common/common_main/core/wmt_lib.c b/drivers/misc/mediatek/connectivity/common/common_main/core/wmt_lib.c
+index a63782f..50f9fd6 100644
+--- a/drivers/misc/mediatek/connectivity/common/common_main/core/wmt_lib.c
++++ b/drivers/misc/mediatek/connectivity/common/common_main/core/wmt_lib.c
+@@ -1559,6 +1559,7 @@ MTK_WCN_BOOL wmt_cdev_rstmsg_snd(ENUM_WMTRSTMSG_TYPE_T msg)
+ 			WMT_DBG_FUNC("type = %s, unregistered\n", drv_name[i]);
+ 		}
+ 	}
++	wmt_dev_send_rst_uevent(msg);
+ 
+ 	return MTK_WCN_BOOL_TRUE;
+ }
+diff --git a/drivers/misc/mediatek/connectivity/common/common_main/linux/include/wmt_dev.h b/drivers/misc/mediatek/connectivity/common/common_main/linux/include/wmt_dev.h
+index 955005f..792f789 100644
+--- a/drivers/misc/mediatek/connectivity/common/common_main/linux/include/wmt_dev.h
++++ b/drivers/misc/mediatek/connectivity/common/common_main/linux/include/wmt_dev.h
+@@ -24,6 +24,7 @@
+ #define CFG_WMT_PROC_FOR_AEE 1
+ 
+ VOID wmt_dev_rx_event_cb(VOID);
++VOID wmt_dev_send_rst_uevent(INT32 msg);
+ INT32 wmt_dev_rx_timeout(P_OSAL_EVENT pEvent);
+ INT32 wmt_dev_patch_get(PUINT8 pPatchName, osal_firmware **ppPatch);
+ INT32 wmt_dev_patch_put(osal_firmware **ppPatch);
+diff --git a/drivers/misc/mediatek/connectivity/common/common_main/linux/wmt_dev.c b/drivers/misc/mediatek/connectivity/common/common_main/linux/wmt_dev.c
+index a2aa395..01a6b4f 100644
+--- a/drivers/misc/mediatek/connectivity/common/common_main/linux/wmt_dev.c
++++ b/drivers/misc/mediatek/connectivity/common/common_main/linux/wmt_dev.c
+@@ -376,6 +376,34 @@ INT32 wmt_dev_proc_for_aee_remove(VOID)
+ }
+ #endif /* CFG_WMT_PROC_FOR_AEE */
+ 
++/*
++ * Tell userspace about a whole-chip reset with a change uevent on the stpwmt
++ * device (WMT_RESET=start, end or fail), so that a udev rule can bring the
++ * functions the reset turned off back up.
++ */
++VOID wmt_dev_send_rst_uevent(INT32 msg)
++{
++#if WMT_CREATE_NODE_DYNAMIC
++	char *envp[] = { NULL, NULL };
++
++	switch (msg) {
++	case WMTRSTMSG_RESET_START:
++		envp[0] = "WMT_RESET=start";
++		break;
++	case WMTRSTMSG_RESET_END:
++		envp[0] = "WMT_RESET=end";
++		break;
++	case WMTRSTMSG_RESET_END_FAIL:
++		envp[0] = "WMT_RESET=fail";
++		break;
++	default:
++		return;
++	}
++	if (!IS_ERR_OR_NULL(wmt_dev))
++		kobject_uevent_env(&wmt_dev->kobj, KOBJ_CHANGE, envp);
++#endif
++}
++
+ VOID wmt_dev_rx_event_cb(VOID)
+ {
+ 	u4RxFlag = 1;
+-- 
+2.56.0
+

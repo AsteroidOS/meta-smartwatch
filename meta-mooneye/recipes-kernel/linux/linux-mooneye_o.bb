@@ -21,6 +21,7 @@ SRC_URI = "git://android.googlesource.com/kernel/mediatek;branch=android-mediate
            file://0006-hci_core-handle-incorrect-specified-max-page-number.patch \
            file://0007-platform_uart-Avoid-a-kernel-panic-when-restoring-an.patch \
            file://0008-ARM-8933-1-replace-Sun-Solaris-style-flag-on-section.patch \
+           file://0009-connectivity-wmt-Send-a-uevent-on-whole-chip-resets.patch \
            file://defconfig \
            file://img_info \
            "
