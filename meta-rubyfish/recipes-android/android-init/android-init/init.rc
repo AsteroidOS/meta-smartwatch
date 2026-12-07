@@ -48,6 +48,22 @@ on init
 
     mkdir /data/
 
+    # GNSS (Broadcom BCM4775): lhd drives the chip, gpsd serves the GNSS HAL.
+    mkdir /data/vendor/gps 0770 gps system
+    mkdir /data/vendor/gps/log 0750 gps system
+    chown gps system /dev/ttyBCM
+    chmod 0660 /dev/ttyBCM
+    chown gps system /dev/bbd_control
+    chmod 0770 /dev/bbd_control
+    chown gps system /dev/bbd_sensor
+    chmod 0770 /dev/bbd_sensor
+    chown gps system /dev/bbd_patch
+    chmod 0770 /dev/bbd_patch
+    chown gps system /sys/class/gpio/gpio42/value
+    chmod 0660 /sys/class/gpio/gpio42/value
+    chown gps system /sys/class/gpio/gpio43/value
+    chmod 0660 /sys/class/gpio/gpio43/value
+
     # Start critical services first.
     start servicemanager
     start hwservicemanager
@@ -60,3 +76,19 @@ service vendor.rmt_storage /vendor/bin/rmt_storage
 
 service vendor.per_mgr /vendor/bin/pm-service
     class core
+
+service lhd /vendor/bin/lhd /vendor/etc/lhd.conf
+    class core
+    user gps
+    group system wakelock inet net_raw sdcard_rw shell
+
+service gpsd /vendor/bin/gpsd -c /vendor/etc/gps.xml
+    class core
+    user gps
+    socket gps seqpacket 0660 gps system
+    group system wakelock inet net_raw sdcard_rw shell
+
+service vendor.gnss-1-1 /vendor/bin/hw/android.hardware.gnss@1.1-service
+    class hal
+    user system
+    group system gps
