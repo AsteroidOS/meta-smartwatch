@@ -1,0 +1,5 @@
+# MediaTek's libnvram, used by nvram_daemon, opens the nvram, proinfo and para
+# partitions through /dev/block/platform/mtk-msdc.0/by-name/. With these links
+# nvram_daemon restores the per-unit Wi-Fi, Bluetooth and GPS records to
+# /data/nvram at boot. (udev-droid-system does the same for msm_sdcc.1.)
+ENV{ID_PART_ENTRY_SCHEME}=="gpt", ENV{ID_PART_ENTRY_NAME}=="?*", SYMLINK+="block/platform/mtk-msdc.0/by-name/$env{ID_PART_ENTRY_NAME}"

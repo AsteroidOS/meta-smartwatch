@@ -1,0 +1,20 @@
+[Unit]
+Description=Hand the MT6630 Wi-Fi NVRAM record to the driver
+# wlan_assistant watches for /dev/wmtWifi and the WIFI record in /data/nvram
+# and hands the record (MAC address, calibration) to the driver when they
+# appear, so it has to run before Android init starts wmt_loader and
+# nvram_daemon. It exits unless its parent is PID 1, so it can't be started
+# from init.rc here, where Android init is not PID 1. android-init.service
+# runs before basic.target, so leave out the default dependencies to avoid an
+# ordering cycle.
+DefaultDependencies=no
+After=local-fs.target
+Before=android-init.service
+Conflicts=shutdown.target
+
+[Service]
+ExecStart=/vendor/bin/wlan_assistant
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
