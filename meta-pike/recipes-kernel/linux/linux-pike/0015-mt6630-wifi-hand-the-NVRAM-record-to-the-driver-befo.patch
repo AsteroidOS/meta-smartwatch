@@ -1,0 +1,91 @@
+From 5dc03a871b5b9e3c7b81c0647b0163977ef54c0b Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Mon, 7 Dec 2026 03:49:21 +0100
+Subject: [PATCH] mt6630: wifi: hand the NVRAM record to the driver before
+ power-on
+
+Read /data/nvram/APCFG/APRDEB/WIFI, which nvram_daemon restores from the
+nvram partition, and pass its 512 bytes to the WLAN driver before each
+power-on, as Android's wlan_assistant does through an ioctl. Without it
+the driver uses a random MAC address.
+
+Upstream-Status: Inappropriate [android vendor kernel]
+---
+ .../combo/common/linux/wmt_chrdev_wifi.c      | 40 +++++++++++++++++++
+ 1 file changed, 40 insertions(+)
+
+diff --git a/drivers/misc/mediatek/combo/common/linux/wmt_chrdev_wifi.c b/drivers/misc/mediatek/combo/common/linux/wmt_chrdev_wifi.c
+index 5e36013b..ecf37d0b 100644
+--- a/drivers/misc/mediatek/combo/common/linux/wmt_chrdev_wifi.c
++++ b/drivers/misc/mediatek/combo/common/linux/wmt_chrdev_wifi.c
+@@ -14,6 +14,7 @@
+ #include <linux/netdevice.h>
+ #include <net/net_namespace.h>
+ #include <linux/string.h>
++#include <linux/vmalloc.h>
+ 
+ #include "wmt_exp.h"
+ #include "stp_exp.h"
+@@ -210,6 +211,42 @@ int wifi_reset_start(void)
+ }
+ EXPORT_SYMBOL(wifi_reset_start);
+ 
++/*
++ * Hand the per-unit NVRAM record (MAC address, calibration) to the WLAN driver
++ * before a power-on. nvram_daemon restores it from the nvram partition.
++ */
++static void WIFI_load_nvram(void)
++{
++	struct file *fp;
++	mm_segment_t old_fs;
++	UINT8 *data;
++	loff_t pos = 0;
++	ssize_t len;
++
++	if (!pf_get_cfg_data)
++		return;
++
++	fp = filp_open("/data/nvram/APCFG/APRDEB/WIFI", O_RDONLY, 0);
++	if (IS_ERR(fp)) {
++		WIFI_WARN_FUNC("no NVRAM record, the MAC address will be random\n");
++		return;
++	}
++
++	data = vmalloc(512);
++	if (data) {
++		old_fs = get_fs();
++		set_fs(KERNEL_DS);
++		len = vfs_read(fp, (char __user *)data, 512, &pos);
++		set_fs(old_fs);
++		/* The handler takes ownership of data. */
++		if (len == 512)
++			pf_get_cfg_data(data, OPT_SET_NVRAM);
++		else
++			vfree(data);
++	}
++	filp_close(fp, NULL);
++}
++
+ /*-----------------------------------------------------------------*/
+ /*
+  *  Receiving RESET_END message
+@@ -226,6 +263,7 @@ int wifi_reset_end(void)
+ 
+ 	if (powered == 1) {
+ 		/* WIFI is on before whole chip reset, reopen it now */
++		WIFI_load_nvram();
+ 		if (MTK_WCN_BOOL_FALSE == mtk_wcn_wmt_func_on(WMTDRV_TYPE_WIFI)) {
+ 			WIFI_ERR_FUNC("WMT turn on WIFI fail!\n");
+ 			goto done;
+@@ -366,6 +404,8 @@ ssize_t WIFI_write(struct file *filp, const char __user *buf, size_t count, loff
+ 				goto done;
+ 			}
+ 
++			WIFI_load_nvram();
++
+ 			if (MTK_WCN_BOOL_FALSE == mtk_wcn_wmt_func_on(WMTDRV_TYPE_WIFI)) {
+ 				WIFI_ERR_FUNC("WMT turn on WIFI fail!\n");
+ 			} else {
+-- 
+2.56.0
+

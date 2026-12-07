@@ -8,7 +8,21 @@ on init
     mkdir /dev/graphics/
     symlink /dev/fb0 /dev/graphics/fb0
 
+    # nvram_daemon restores the per-unit records (Wi-Fi MAC address and
+    # calibration) from the nvram partition, which it finds by this name,
+    # into /data/nvram.
+    mkdir /data/nvram 0771 root system
+    mkdir /dev/block/platform
+    mkdir /dev/block/platform/mtk-msdc.0
+    mkdir /dev/block/platform/mtk-msdc.0/by-name
+    symlink /dev/mmcblk0p2 /dev/block/platform/mtk-msdc.0/by-name/nvram
+
     class_start core
+
+# Power on WLAN after nvram_daemon has run; the kernel hands the record to the
+# driver at power-on.
+on property:init.svc.nvram_daemon=stopped
+    write /dev/wmtWifi 1
 
 service logd /usr/libexec/hal-droid/system/bin/logd
     class core
