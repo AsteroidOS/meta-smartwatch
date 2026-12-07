@@ -1,0 +1,34 @@
+From: moWerk <mo@mowerk.net>
+Subject: [PATCH] soc: qcom: bgcom: skip the suspend handshake when BG is not
+ running
+
+bgcom_pm_suspend() tells the BG companion that the AP suspends, and
+bgcom_resume() polls BG until it reports back, calling BUG() if it never
+does. When BG isn't running it never reports back, so a suspend ended in a
+reset. Only do the handshake when BG answers.
+
+Upstream-Status: Inappropriate [android vendor kernel]
+---
+--- a/drivers/soc/qcom/bgcom_spi.c
++++ b/drivers/soc/qcom/bgcom_spi.c
+@@ -1082,11 +1082,20 @@
+ 	uint32_t cmnd_reg = 0;
+ 	struct spi_device *s_dev = to_spi_device(dev);
+ 	struct bg_spi_priv *bg_spi = spi_get_drvdata(s_dev);
++	struct bg_context clnt_handle = { .bg_spi = bg_spi };
+ 	int ret = 0;
+ 
+ 	if (bg_spi->bg_state == BGCOM_STATE_SUSPEND)
+ 		return 0;
+ 
++	/* Only hand over to BG if it is running and answers; otherwise it
++	 * would not report back on resume.
++	 */
++	if (!is_bg_resume(&clnt_handle)) {
++		pr_info("BG not active, skipping suspend handshake\n");
++		return 0;
++	}
++
+ 	cmnd_reg |= BIT(31);
+ 	ret = read_bg_locl(BGCOM_WRITE_REG, 1, &cmnd_reg);
+ 	if (ret == 0) {
