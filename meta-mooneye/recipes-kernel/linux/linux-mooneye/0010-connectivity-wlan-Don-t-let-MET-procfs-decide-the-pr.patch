@@ -1,0 +1,53 @@
+From b07eeaef52fa5437ebf091eabfc22bccc5e87867 Mon Sep 17 00:00:00 2001
+From: scanunicco <Scanuproductions@gmail.com>
+Date: Sun, 6 Dec 2026 10:31:52 -0800
+Subject: [PATCH 10/10] connectivity: wlan: Don't let MET procfs decide the
+ probe result
+
+wlanProbe() sets up the MET packet trace procfs entries at the end, even
+when the probe has failed, and overwrites the probe's status with the
+result. A failed probe was reported as a success when that worked.
+
+After a whole-chip reset, /proc/net/wlan0 can be left over from the
+previous instance, because wlanRemove() returns early without removing
+it. Setting up MET then fails, the probe fails, and wlan0 is removed
+again, so Wi-Fi doesn't come back after the reset.
+
+MET tracing is a debugging aid: set it up only after a successful probe,
+and only log a warning when it fails.
+
+Upstream-Status: Inappropriate [android vendor kernel]
+---
+ .../connectivity/wlan/gen3/os/linux/gl_init.c    | 16 ++++++++++++----
+ 1 file changed, 12 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c
+index d1eaa62..31b0407 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c
+@@ -2932,10 +2932,18 @@ bailout:
+ 	wlanCfgSetCountryCode(prGlueInfo->prAdapter);
+ 
+ #if (CFG_MET_PACKET_TRACE_SUPPORT == 1)
+-	DBGLOG(INIT, TRACE, "init MET procfs...\n");
+-	i4Status = kalMetInitProcfs(prGlueInfo);
+-	if (i4Status < 0)
+-		DBGLOG(INIT, ERROR, "wlanProbe: init MET procfs failed\n");
++	/*
++	 * MET packet tracing is a debugging aid: set it up only after a
++	 * successful probe, and don't let it decide the probe's result. A failed
++	 * probe used to be reported as a success when this worked, and after a
++	 * whole-chip reset /proc/net/wlan0 can be left over from the previous
++	 * instance, so this failed and wlan0 was removed again.
++	 */
++	if (i4Status == 0) {
++		DBGLOG(INIT, TRACE, "init MET procfs...\n");
++		if (kalMetInitProcfs(prGlueInfo) < 0)
++			DBGLOG(INIT, WARN, "wlanProbe: init MET procfs failed\n");
++	}
+ #endif
+ 	return i4Status;
+ }				/* end of wlanProbe() */
+-- 
+2.56.0
+
