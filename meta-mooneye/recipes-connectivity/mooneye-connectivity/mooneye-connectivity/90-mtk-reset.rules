@@ -1,0 +1,3 @@
+# The WMT driver sends WMT_RESET=end on the stpwmt device when a whole-chip
+# reset of the MT6630 is over: bring Bluetooth back.
+SUBSYSTEM=="stpwmt", ACTION=="change", ENV{WMT_RESET}=="end", RUN+="/bin/systemctl --no-block restart mtk-reset-recover.service"

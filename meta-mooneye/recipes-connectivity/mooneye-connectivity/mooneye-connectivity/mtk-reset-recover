@@ -1,0 +1,53 @@
+#!/bin/sh
+# Bring Bluetooth back after a whole-chip reset of the MediaTek MT6630
+# (TicWatch E/S, "mooneye").
+#
+# When the combo chip firmware asserts, the WMT driver resets the whole chip
+# and sends a change uevent with WMT_RESET=end on the stpwmt device, and
+# 90-mtk-reset.rules starts this script. The hci_stp driver does not bring
+# hci0 back by itself, so restart bluetoothd and power the adapter back up
+# (only if BlueZ wants it powered). The WLAN driver powers Wi-Fi back on by
+# itself, with the NVRAM record wlan_assistant gave it at boot.
+
+LOG_TAG=mtk-reset-recover
+. /usr/share/mooneye-connectivity/mtk-functions
+
+HCI="hci0"
+
+# Pause after bluetoothd has restarted, before the first check, so it can set
+# up the adapter. Observed: after the second reset, hci0 was running at the
+# first check, 5 s after bluetoothd started.
+BT_SETTLE=5
+# Wait for hci0 to run again.
+# Observed: up 22 s after the reset ended, because the first Bluetooth
+# power-on timed out in the firmware and set off a second whole-chip reset;
+# after that second reset, up on the first check. 12/04/2026 test: up after
+# about 20 s.
+BT_TRIES=22
+BT_DELAY=3
+
+hci_running() {
+    hciconfig "$HCI" 2>/dev/null | grep -q "UP RUNNING"
+}
+
+powered_in_bluez() {
+    bluetoothctl show 2>/dev/null | grep -q "Powered: yes"
+}
+
+# The first power-on after a reset often fails (the firmware doesn't answer,
+# which can trigger another whole-chip reset), so keep asking until hci0 runs.
+bluetooth_up() {
+    hci_running && return 0
+    if powered_in_bluez; then
+        hciconfig "$HCI" up 2>/dev/null
+    else
+        bluetoothctl power on >/dev/null 2>&1
+    fi
+    return 1
+}
+
+log "combo chip was reset, restarting Bluetooth"
+systemctl restart bluetooth.service
+sleep "$BT_SETTLE"
+retry "$BT_TRIES" "$BT_DELAY" "Bluetooth up" bluetooth_up
+exit 0
