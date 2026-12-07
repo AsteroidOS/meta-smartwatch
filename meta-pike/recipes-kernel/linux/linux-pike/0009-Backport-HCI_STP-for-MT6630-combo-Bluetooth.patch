@@ -229,7 +229,7 @@ index 000000000000..b00ea81b2ff8
 +#endif
 +
 +
-+#define CUSTOM_BT_CFG_FILE          "/nvram/APCFG/APRDEB/BT_Addr"
++#define CUSTOM_BT_CFG_FILE          "/data/nvram/APCFG/APRDEB/BT_Addr"
 +#define INTERNAL_BT_CFG_FILE        "/data/BT_Addr"
 +
 +static bool fgetEFUSE = false;

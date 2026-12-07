@@ -8,8 +8,8 @@ on init
     mkdir /dev/graphics/
     symlink /dev/fb0 /dev/graphics/fb0
 
-    # nvram_daemon restores the per-unit records (Wi-Fi MAC address and
-    # calibration) from the nvram partition, which it finds by this name,
+    # nvram_daemon restores the per-unit records (Wi-Fi and Bluetooth addresses
+    # and calibration) from the nvram partition, which it finds by this name,
     # into /data/nvram.
     mkdir /data/nvram 0771 root system
     mkdir /dev/block/platform
@@ -19,9 +19,9 @@ on init
 
     class_start core
 
-# Power on WLAN after nvram_daemon has run; the kernel hands the record to the
-# driver at power-on.
-on property:init.svc.nvram_daemon=stopped
+# Power on WLAN once wmt_loader has created /dev/wmtWifi and nvram_daemon has
+# restored the records, which the kernel hands to the driver at power-on.
+on property:init.svc.wmtLoader=stopped && property:init.svc.nvram_daemon=stopped
     write /dev/wmtWifi 1
 
 service logd /usr/libexec/hal-droid/system/bin/logd
@@ -41,9 +41,14 @@ service hwservicemanager /system/bin/hwservicemanager
 service 662x_launcher /vendor/bin/6620_launcher -m 4 -p /system/etc/firmware/
     class core
 
+# Bluetooth reads its address from /data/nvram, so bring the chip up only
+# once nvram_daemon has restored it.
 service wmtLoader /vendor/bin/wmt_loader
-    class core
     oneshot
+    disabled
+
+on property:service.nvram_init=Ready
+    start wmtLoader
 
 service nvram_daemon /vendor/bin/nvram_daemon
     class core
