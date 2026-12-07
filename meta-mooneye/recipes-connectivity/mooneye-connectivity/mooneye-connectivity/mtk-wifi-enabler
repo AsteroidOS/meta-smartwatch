@@ -29,6 +29,10 @@ WLAN_ON_DELAY=1
 # Write 1 to /dev/wmtWifi again if wlan0 didn't appear.
 # Observed: the first write worked every time; the second and third are spare.
 POWER_ON_ATTEMPTS=3
+# Set the wake-on-WLAN trigger.
+# Observed: set on the first try every time.
+WOWLAN_TRIES=10
+WOWLAN_DELAY=1
 # Wait for connman to power the wifi technology, asking again on each check.
 # Observed: 10 s, 10.5 s, 23 s and 29 s after wlan0 appeared at boot (one of
 # these from an earlier boot on 12/05/2026).
@@ -71,6 +75,14 @@ power_on_wlan() {
         [ -e /sys/class/net/wlan0 ]
 }
 
+# Without a wake-on-WLAN trigger, cfg80211 disconnects on every suspend
+# attempt, which wakes the chip and aborts the suspend: autosleep then
+# retries endlessly and the watch never sleeps.
+set_wowlan() {
+    iw phy "$(cat /sys/class/net/wlan0/phy80211/name)" wowlan enable any
+}
+
 retry "$POWER_ON_ATTEMPTS" 0 "WLAN powered on" power_on_wlan || exit 1
+retry "$WOWLAN_TRIES" "$WOWLAN_DELAY" "wake-on-WLAN set" set_wowlan
 enable_in_connman
 exit 0
