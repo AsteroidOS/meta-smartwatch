@@ -1,4 +1,8 @@
 on init
+    # The sensors HAL looks for the sensor registry here.
+    mkdir /mnt/vendor/
+    symlink /persist /mnt/vendor/persist
+
     # Only one of these exists; it is subsys3 on this kernel.
     write /sys/devices/platform/soc/4080000.qcom,mss/subsys1/restart_level "RELATED"
     write /sys/devices/platform/soc/4080000.qcom,mss/subsys2/restart_level "RELATED"
@@ -55,6 +59,15 @@ service wcnss_service /vendor/bin/wcnss_service
 service vendor.sidekickgraphics-hal-1-1 /vendor/bin/hw/vendor.qti.hardware.sidekickgraphics@1.1-service
     class hal
 
+# The sensors HAL waits for these IPC router security rules.
+service irsc_util /vendor/bin/irsc_util /vendor/etc/sec_config
+    class core
+    oneshot
+
 # The modem DSP runs the audio stack; without this its initialization stalls.
 service mdsprpcd /vendor/bin/mdsprpcd
     class core
+
+# The sensors are behind the modem DSP's sensor core, reached through this HAL.
+service vendor.sensors-hal-1-0 /vendor/bin/hw/android.hardware.sensors@1.0-service
+    class hal
