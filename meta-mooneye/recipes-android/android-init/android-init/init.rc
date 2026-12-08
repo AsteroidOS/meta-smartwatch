@@ -25,9 +25,14 @@ service servicemanager /system/bin/servicemanager
 service 662x_launcher /vendor/bin/6620_launcher -m 4 -p /system/etc/firmware/
     class core
 
+# Bluetooth reads its address from /data/nvram, so bring the chip up only
+# once nvram_daemon has restored it.
 service wmtLoader /vendor/bin/wmt_loader
-    class core
     oneshot
+    disabled
+
+on property:service.nvram_init=Ready
+    start wmtLoader
 
 service nvram_daemon /vendor/bin/nvram_daemon
     class core

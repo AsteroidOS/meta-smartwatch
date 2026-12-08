@@ -4,8 +4,9 @@
 # On Android this is done by the Wi-Fi HAL, which writes "1" to /dev/wmtWifi.
 # Nothing does that on AsteroidOS, so wlan0 never appears and connman has no
 # wifi technology to manage. /dev/wmtWifi is created once wmt_loader (started
-# by Android init) has initialised the connectivity drivers, and the write only
-# takes effect once 6620_launcher has brought the chip up, so wait and retry.
+# by Android init after nvram_daemon has restored the records) has initialised
+# the connectivity drivers, and the write only takes effect once 6620_launcher
+# has brought the chip up, so wait and retry.
 #
 # wlan_assistant hands the per-unit NVRAM record (MAC address, calibration) to
 # the driver. Powering WLAN off first makes this script safe to restart.
@@ -15,8 +16,10 @@ LOG_TAG=mtk-wifi-enabler
 
 # Wait for /dev/wmtWifi, created once wmt_loader has run.
 # Observed: present on the second check (about 1.4 s after the service
-# started) at boot.
-WMTWIFI_TRIES=10
+# started) at boot, when wmt_loader started with the other core services.
+# It now waits for nvram_daemon, which took 10.6 s on a TicWatch E
+# (12/04/2026), so allow for that on top.
+WMTWIFI_TRIES=40
 WMTWIFI_DELAY=1
 # Wait for wlan0 to go away after powering WLAN off.
 # Observed: gone on the first check every time.

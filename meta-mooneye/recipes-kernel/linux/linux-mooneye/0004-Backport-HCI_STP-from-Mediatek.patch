@@ -223,7 +223,7 @@ index 000000000000..df39ef9d2962
 +#endif
 +
 +
-+#define CUSTOM_BT_CFG_FILE          "/data/BT_Addr"
++#define CUSTOM_BT_CFG_FILE          "/data/nvram/APCFG/APRDEB/BT_Addr"
 +#define INTERNAL_BT_CFG_FILE        "/data/bluetooth/BT.cfg"
 +
 +static bool fgetEFUSE = false;
