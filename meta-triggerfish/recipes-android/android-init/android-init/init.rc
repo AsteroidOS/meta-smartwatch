@@ -1,6 +1,19 @@
 on init
+    # Only one of these exists; it is subsys3 on this kernel.
+    write /sys/devices/platform/soc/4080000.qcom,mss/subsys1/restart_level "RELATED"
     write /sys/devices/platform/soc/4080000.qcom,mss/subsys2/restart_level "RELATED"
+    write /sys/devices/platform/soc/4080000.qcom,mss/subsys3/restart_level "RELATED"
+    write /sys/devices/platform/soc/4080000.qcom,mss/subsys4/restart_level "RELATED"
+
+    exec -- /sbin/modprobe -a audio_q6_notifier audio_apr audio_wglink audio_bg_glink audio_adsp_loader audio_q6 audio_swr audio_swr_ctrl audio_wcd_core audio_machine audio_wcd9xxx audio_bg_codec audio_stub audio_platform
     write /sys/kernel/boot_adsp/boot 1
+
+    chown system audio /dev/msm_audio_cal
+    chown system audio /dev/msm_rtac
+    chown system audio /dev/avtimer
+    chmod 0660 /dev/msm_audio_cal
+    chmod 0660 /dev/msm_rtac
+    chmod 0660 /dev/avtimer
 
     mkdir /dev/graphics/
     symlink /dev/fb0 /dev/graphics/fb0
@@ -37,3 +50,11 @@ service wcnss_service /vendor/bin/wcnss_service
     class core
     user root
     oneshot
+
+# Boots the BG companion chip, which carries the audio codec.
+service vendor.sidekickgraphics-hal-1-1 /vendor/bin/hw/vendor.qti.hardware.sidekickgraphics@1.1-service
+    class hal
+
+# The modem DSP runs the audio stack; without this its initialization stalls.
+service mdsprpcd /vendor/bin/mdsprpcd
+    class core
