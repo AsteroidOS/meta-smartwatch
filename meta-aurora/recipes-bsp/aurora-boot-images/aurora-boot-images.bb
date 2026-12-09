@@ -34,7 +34,7 @@ COMPATIBLE_MACHINE = "aurora"
 # DEPENDS:
 #  - virtual/kernel: provides Image + Module.symvers + kernel-built .ko's
 #                    (we read them out of the linux-aurora workdir).
-#  - linux-aurora-modules: techpack .ko's; we read its deploy ipk.
+#  - linux-aurora-modules: techpack .ko's, staged into our sysroot.
 #  - initramfs-android-image: init_boot.img ramdisk content (cpio.gz).
 #  - mkbootimg-tools-native: provides ${STAGING_BINDIR_NATIVE}/mkbootimg
 #  - dtc-native: provides ${STAGING_BINDIR_NATIVE}/fdtput
@@ -52,7 +52,6 @@ do_compile[depends] += "\
     virtual/kernel:do_compile \
     virtual/kernel:do_install \
     virtual/kernel:do_package \
-    linux-aurora-modules:do_package_write_ipk \
     initramfs-android-image:do_image_complete \
 "
 
@@ -77,9 +76,6 @@ LINUX_AURORA_PKGDIR  ?= "${LINUX_AURORA_WORKDIR}/package/usr/lib/modules/${KMODV
 LINUX_AURORA_KIMG    ?= "${LINUX_AURORA_WORKDIR}/build/arch/arm64/boot/Image"
 LINUX_AURORA_SYMVERS ?= "${LINUX_AURORA_WORKDIR}/build/Module.symvers"
 
-# Techpack ipk path. armv7vehf-neon is aurora's userspace PKGARCH.
-LINUX_AURORA_MODULES_IPK ?= "${DEPLOY_DIR_IPK}/armv7vehf-neon/linux-aurora-modules_${KMODVER}-r0_armv7vehf-neon.ipk"
-
 # ─── mkbootimg v4 geometry ───
 MKBOOTIMG_BASE          ?= "0x10000000"
 MKBOOTIMG_KERNEL_OFFSET ?= "0x00008000"
@@ -103,14 +99,6 @@ RAMOOPS_PMSG      ?= "0x100000"
 do_compile() {
     set -e
 
-    # ─── Step 1: extract techpack ipk so aurora-vkb-assemble.py can find .ko's ───
-    if [ ! -f "${LINUX_AURORA_MODULES_IPK}" ]; then
-        bbfatal "linux-aurora-modules ipk not at ${LINUX_AURORA_MODULES_IPK} -- check linux-aurora-modules:do_deploy"
-    fi
-    rm -rf ${WORKDIR}/tpmod
-    mkdir -p ${WORKDIR}/tpmod
-    ( cd ${WORKDIR}/tpmod && ar x "${LINUX_AURORA_MODULES_IPK}" && tar -xf data.tar.* )
-
     # ─── Step 2: assemble ramdisk dir via the python helper ───
     if [ ! -d "${LINUX_AURORA_PKGDIR}" ]; then
         bbfatal "linux-aurora kernel modules not at ${LINUX_AURORA_PKGDIR} -- check virtual/kernel build"
@@ -122,7 +110,7 @@ do_compile() {
     python3 ${S}/aurora-vkb-assemble.py \
         --manifest      ${S}/aurora-vkb-modules.lst \
         --kernel-pkgdir "${LINUX_AURORA_PKGDIR}" \
-        --techpack-dir  ${WORKDIR}/tpmod \
+        --techpack-dir  ${RECIPE_SYSROOT}${nonarch_base_libdir}/modules/${KMODVER}/vendor \
         --symvers       "${LINUX_AURORA_SYMVERS}" \
         --static-dir    ${S}/static \
         --out           ${WORKDIR}/vkb_ramdisk
