@@ -1,0 +1,349 @@
+From b5c6493a519958a8e219342e0cb4d1ed3333db97 Mon Sep 17 00:00:00 2001
+From: Philip Russell <argosphil@murena.io>
+Date: Sat, 26 Aug 2023 19:56:48 +0200
+Subject: [PATCH] Remove export from Kbuild files.
+
+Fix possible host contamination.
+Upstream-Status: Inappropriate
+---
+ asoc/Kbuild                   | 7 -------
+ asoc/codecs/Kbuild            | 6 ------
+ asoc/codecs/msm_bg/Kbuild     | 1 -
+ asoc/codecs/msm_sdw/Kbuild    | 5 -----
+ asoc/codecs/sdm660_cdc/Kbuild | 6 ------
+ asoc/codecs/wcd934x/Kbuild    | 2 --
+ dsp/Kbuild                    | 6 ------
+ dsp/codecs/Kbuild             | 6 ------
+ ipc/Kbuild                    | 6 ------
+ soc/Kbuild                    | 6 ------
+ 10 files changed, 51 deletions(-)
+
+diff --git a/asoc/Kbuild b/asoc/Kbuild
+index d7c292c..72d3696 100644
+--- a/asoc/Kbuild
++++ b/asoc/Kbuild
+@@ -17,37 +17,30 @@ endif
+ ifeq ($(KERNEL_BUILD), 0)
+ 	ifeq ($(CONFIG_ARCH_SDM845), y)
+ 		include $(AUDIO_ROOT)/config/sdm845auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm845autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM670), y)
+ 		include $(AUDIO_ROOT)/config/sdm710auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm710autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM450), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM439), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDXPOORWILLS), y)
+ 		include $(AUDIO_ROOT)/config/sdxpoorwillsauto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdxpoorwillsautoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8909), y)
+ 		include $(AUDIO_ROOT)/config/msm8909auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/msm8909autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8917), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ endif
+diff --git a/asoc/codecs/Kbuild b/asoc/codecs/Kbuild
+index 364ab8e..f023c60 100644
+--- a/asoc/codecs/Kbuild
++++ b/asoc/codecs/Kbuild
+@@ -16,32 +16,26 @@ endif
+ ifeq ($(KERNEL_BUILD), 0)
+ 	ifeq ($(CONFIG_ARCH_SDM845), y)
+ 		include $(AUDIO_ROOT)/config/sdm845auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm845autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM670), y)
+ 		include $(AUDIO_ROOT)/config/sdm710auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm710autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM450), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM439), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8909), y)
+ 		include $(AUDIO_ROOT)/config/msm8909auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/msm8909autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8917), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ endif
+diff --git a/asoc/codecs/msm_bg/Kbuild b/asoc/codecs/msm_bg/Kbuild
+index 868985e..1ff48c9 100644
+--- a/asoc/codecs/msm_bg/Kbuild
++++ b/asoc/codecs/msm_bg/Kbuild
+@@ -8,7 +8,6 @@ ifeq ($(KERNEL_BUILD), 0)
+ 	# Need to explicitly configure for Android-based builds
+ 	ifeq ($(CONFIG_ARCH_MSM8909), y)
+ 		include $(AUDIO_ROOT)/config/msm8909auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/msm8909autoconf.h
+ 	endif
+ endif
+diff --git a/asoc/codecs/msm_sdw/Kbuild b/asoc/codecs/msm_sdw/Kbuild
+index 476355d..094bd6d 100644
+--- a/asoc/codecs/msm_sdw/Kbuild
++++ b/asoc/codecs/msm_sdw/Kbuild
+@@ -17,27 +17,22 @@ endif
+ ifeq ($(KERNEL_BUILD), 0)
+ 	ifeq ($(CONFIG_ARCH_SDM845), y)
+ 		include $(AUDIO_ROOT)/config/sdm845auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm845autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM670), y)
+ 		include $(AUDIO_ROOT)/config/sdm710auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm710autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM450), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM439), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8917), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ endif
+diff --git a/asoc/codecs/sdm660_cdc/Kbuild b/asoc/codecs/sdm660_cdc/Kbuild
+index ef44200..879f241 100644
+--- a/asoc/codecs/sdm660_cdc/Kbuild
++++ b/asoc/codecs/sdm660_cdc/Kbuild
+@@ -17,32 +17,26 @@ endif
+ ifeq ($(KERNEL_BUILD), 0)
+ 	ifeq ($(CONFIG_ARCH_SDM845), y)
+ 		include $(AUDIO_ROOT)/config/sdm845auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm845autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM670), y)
+ 		include $(AUDIO_ROOT)/config/sdm710auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm710autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM450), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM439), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8917), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8909), y)
+ 		include $(AUDIO_ROOT)/config/msm8909auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/msm8909autoconf.h
+ 	endif
+ endif
+diff --git a/asoc/codecs/wcd934x/Kbuild b/asoc/codecs/wcd934x/Kbuild
+index 6b35acd..97b5d98 100644
+--- a/asoc/codecs/wcd934x/Kbuild
++++ b/asoc/codecs/wcd934x/Kbuild
+@@ -18,12 +18,10 @@ endif
+ ifeq ($(KERNEL_BUILD), 0)
+ 	ifeq ($(CONFIG_ARCH_SDM845), y)
+ 		include $(AUDIO_ROOT)/config/sdm845auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm845autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM670), y)
+ 		include $(AUDIO_ROOT)/config/sdm710auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm710autoconf.h
+ 	endif
+ endif
+diff --git a/dsp/Kbuild b/dsp/Kbuild
+index 3ea996b..ab27d57 100644
+--- a/dsp/Kbuild
++++ b/dsp/Kbuild
+@@ -16,32 +16,26 @@ endif
+ ifeq ($(KERNEL_BUILD), 0)
+ 	ifeq ($(CONFIG_ARCH_SDM845), y)
+ 		include $(AUDIO_ROOT)/config/sdm845auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm845autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM670), y)
+ 		include $(AUDIO_ROOT)/config/sdm710auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm710autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM450), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM439), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8909), y)
+ 		include $(AUDIO_ROOT)/config/msm8909auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/msm8909autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8917), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ endif
+diff --git a/dsp/codecs/Kbuild b/dsp/codecs/Kbuild
+index d521182..5d130bc 100644
+--- a/dsp/codecs/Kbuild
++++ b/dsp/codecs/Kbuild
+@@ -16,33 +16,27 @@ endif
+ ifeq ($(KERNEL_BUILD), 0)
+ 	ifeq ($(CONFIG_ARCH_SDM845), y)
+ 		include $(AUDIO_ROOT)/config/sdm845auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm845autoconf.h
+ 
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM670), y)
+ 		include $(AUDIO_ROOT)/config/sdm710auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm710autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM450), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM439), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8909), y)
+ 		include $(AUDIO_ROOT)/config/msm8909auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/msm8909autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8917), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ endif
+diff --git a/ipc/Kbuild b/ipc/Kbuild
+index e0b0c88..15267dd 100644
+--- a/ipc/Kbuild
++++ b/ipc/Kbuild
+@@ -38,32 +38,26 @@ endif
+ ifeq ($(KERNEL_BUILD), 0)
+ 	ifeq ($(CONFIG_ARCH_SDM845), y)
+ 		include $(AUDIO_ROOT)/config/sdm845auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm845autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM670), y)
+ 		include $(AUDIO_ROOT)/config/sdm710auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm710autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM450), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM439), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8909), y)
+ 		include $(AUDIO_ROOT)/config/msm8909auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/msm8909autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8917), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ endif
+diff --git a/soc/Kbuild b/soc/Kbuild
+index 3a95b84..7edefe8 100644
+--- a/soc/Kbuild
++++ b/soc/Kbuild
+@@ -16,32 +16,26 @@ endif
+ ifeq ($(KERNEL_BUILD), 0)
+ 	ifeq ($(CONFIG_ARCH_SDM845), y)
+ 		include $(AUDIO_ROOT)/config/sdm845auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm845autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM670), y)
+ 		include $(AUDIO_ROOT)/config/sdm710auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm710autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM450), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_SDM439), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8909), y)
+ 		include $(AUDIO_ROOT)/config/msm8909auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/msm8909autoconf.h
+ 	endif
+ 	ifeq ($(CONFIG_ARCH_MSM8917), y)
+ 		include $(AUDIO_ROOT)/config/sdm450auto.conf
+-		export
+ 		INCS    +=  -include $(AUDIO_ROOT)/config/sdm450autoconf.h
+ 	endif
+ endif
+-- 
+2.56.0
+
