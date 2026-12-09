@@ -429,6 +429,7 @@ do_install() {
 }
 
 FILES:${PN} = "${nonarch_base_libdir}/modules"
+SYSROOT_DIRS += "${nonarch_base_libdir}/modules"
 # aarch64 .ko on an armv7 machine recipe; these are intentionally arm64. No
 # debug-split (kills the .debug arch QA + spurious -dbg package).
 INHIBIT_PACKAGE_DEBUG_SPLIT = "1"
