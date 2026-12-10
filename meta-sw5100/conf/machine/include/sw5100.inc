@@ -32,6 +32,11 @@ PREFERRED_PROVIDER_android-tools-conf = "android-tools-conf-configfs"
 # Hardware support packages.
 IMAGE_INSTALL += "sensorfw-hybris-binder-plugins udev-droid-system bluebinder swclock-offset asteroid-hrm asteroid-compass"
 
+# Switching Bluetooth on leaves the watch invisible (0x42 Unknown Advertising
+# Identifier on power-on, the advertising set is never re-created); re-register
+# the advertisement each time.
+IMAGE_INSTALL += "bt-adv-rearm"
+
 # The WLAN driver picks the regulatory domain from /lib/firmware/regulatory.db
 # at init; without it cfg80211 stays in world-roaming and most channels are
 # inactive. wireless-regdb-static ships the upstream database without CRDA.
