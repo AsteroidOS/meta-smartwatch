@@ -1,0 +1,13 @@
+# vndservicemanager without the LD_PRELOAD of libselinux_stubs.so: selinuxfs
+# is real on this kernel (permissive), and stubbing libselinux over a genuine
+# context is the suspected cause of servicemanager aborts. If it dies, nothing
+# claims /dev/vndbinder and the composer loops on "Waiting 1s on context
+# object" without registering composer3, while looking healthy in ps.
+service vndservicemanager /vendor/bin/vndservicemanager /dev/vndbinder
+    class core
+    user system
+    group system readproc
+    onrestart class_restart main
+    onrestart class_restart hal
+    onrestart class_restart early_hal
+    shutdown critical

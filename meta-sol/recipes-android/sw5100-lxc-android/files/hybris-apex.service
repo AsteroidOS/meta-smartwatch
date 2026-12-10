@@ -1,0 +1,16 @@
+[Unit]
+Description=Bind the Halium system's flattened APEXes over /apex
+DefaultDependencies=no
+After=android-hybris.mount var-lib-lxc-android-rootfs.mount
+Requires=android-hybris.mount
+Before=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/hybris-apex
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=local-fs.target

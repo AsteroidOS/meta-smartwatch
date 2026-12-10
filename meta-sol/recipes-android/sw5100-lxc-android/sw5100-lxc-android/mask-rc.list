@@ -1,0 +1,14 @@
+# The vendor's hw/ USB rc files as well as the top-level ones:
+# hw/init.swp5100.usb.rc (init.qcom.rc -> init.target.rc -> init.sw5100.rc)
+# rewrites g1/UDC repeatedly and removes g1's function links on the gadget the
+# host has already bound, and that resets the SoC.
+vendor/etc/init/hw/*usb*.rc
+vendor/etc/init/hw/*gadget*.rc
+vendor/etc/init/hw/*configfs*.rc
+
+# The health HAL reads kernel uevents from a netlink socket but, with no
+# Android framework to report to, stops draining it after some hours. The
+# socket is registered with EPOLLWAKEUP, so its full queue keeps the NETLINK
+# wakeup source active and the watch never suspends (seen after 27 h uptime:
+# Rmem full, 7450 drops). AsteroidOS reads the battery through power_supply.
+vendor/etc/init/android.hardware.health-service.eos.rc

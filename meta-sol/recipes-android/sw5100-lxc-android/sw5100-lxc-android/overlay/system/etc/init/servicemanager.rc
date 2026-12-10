@@ -1,0 +1,11 @@
+# servicemanager without the LD_PRELOAD and without `critical`: a crash stays
+# visible instead of rebooting the container.
+service servicemanager /system/bin/servicemanager
+    class core animation
+    user system
+    group system readproc
+    onrestart restart apexd
+    onrestart class_restart --only-enabled main
+    onrestart class_restart --only-enabled hal
+    onrestart class_restart --only-enabled early_hal
+    shutdown critical
