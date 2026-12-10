@@ -3,10 +3,10 @@
 # manifest. Standalone so it's testable outside bitbake.
 #
 # Usage:
-#   aurora-vkb-assemble.py \
-#       --manifest aurora-vkb-modules.lst \
-#       --kernel-pkgdir <linux-aurora's package/usr/lib/modules/5.15.144/kernel> \
-#       --techpack-dir  <linux-aurora-modules ipk-extracted root> \
+#   sw5100-vkb-assemble.py \
+#       --manifest <device>-vkb-modules.lst \
+#       --kernel-pkgdir <the kernel's package/usr/lib/modules/<version>/kernel> \
+#       --techpack-dir  <the vendor modules' /lib/modules/<version>/vendor> \
 #       --symvers       <kernel's Module.symvers> \
 #       --static-dir    <static metadata: modules.alias etc.> \
 #       --out           <ramdisk staging dir>
@@ -128,9 +128,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--kernel-pkgdir", required=True,
-                    help="linux-aurora's package/usr/lib/modules/<v>/kernel")
+                    help="the kernel's package/usr/lib/modules/<v>/kernel")
     ap.add_argument("--techpack-dir", required=True,
-                    help="linux-aurora-modules ipk-extracted root")
+                    help="the vendor modules' /lib/modules/<v>/vendor")
     ap.add_argument("--symvers", required=True,
                     help="Kernel Module.symvers (for module_layout CRC)")
     ap.add_argument("--static-dir", required=True,
