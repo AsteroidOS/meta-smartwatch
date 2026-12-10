@@ -1,0 +1,30 @@
+service servicemanager /system/bin/servicemanager
+    setenv LD_PRELOAD /system/lib/libselinux_stubs.so
+    class core animation
+    user system
+    group system readproc
+    critical
+    onrestart restart apexd
+    onrestart restart audioserver
+    onrestart restart gatekeeperd
+    onrestart class_restart --only-enabled main
+    onrestart class_restart --only-enabled hal
+    onrestart class_restart --only-enabled early_hal
+    task_profiles ServiceCapacityLow
+    shutdown critical
+
+# Not servicemanager's business, but this is the one system-side rc we
+# already overlay. media.swcodec (software codecs; it polls the masked
+# vendor codec HAL once a second forever) and statsd (framework metrics;
+# aurora-stats-service is the IStats sink) come from APEX rc files that
+# cannot be masked at the source (see NOCONSUMER_RCS). Disable them before
+# class_start main, and stop them if they slipped through anyway.
+on property:apexd.status=activated
+    disable media.swcodec
+    disable statsd
+
+on property:init.svc.media.swcodec=running
+    stop media.swcodec
+
+on property:init.svc.statsd=running
+    stop statsd

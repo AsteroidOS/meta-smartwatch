@@ -1,0 +1,27 @@
+# Vendor USB init scripts. AsteroidOS owns the USB gadget end-to-end
+# (init_gfs.service stages /config/usb_gadget/g1; the device's UDC binder binds
+# the UDC once adbd has its FunctionFS endpoints). Halium already neutralizes
+# the system-side USB init (init.rc's `import init.usb*.rc` lines are commented
+# out, usbd points to /system/bin/usbd_DISABLED, USB HALs are *_HYBRIS_DISABLED
+# in init.disabled.rc), so the only remaining USB activity inside the
+# container comes from Qualcomm vendor init scripts on the /vendor partition,
+# which Android init auto-loads from /vendor/etc/init/ regardless of imports.
+# Letting Qualcomm's init.qti.usb*.rc / init.usb.configfs.rc run rewrites g1's
+# functions + configs/b.1 (the full QTI composite) and binds the UDC, which
+# leaves the host's adb function without FunctionFS backing.
+# Only files whose NAME matches USB-gadget patterns (the HAL service .rc
+# files): files that just contain a `usb` token in a permission group
+# declaration (e.g. dataqti.rc's `group ... usb ...`) serve unrelated QTI
+# services.
+vendor/etc/init/*usb*.rc
+vendor/etc/init/*gadget*.rc
+vendor/etc/init/*configfs*.rc
+
+# pixelstats_vendor is Google's Pixel telemetry daemon. It polls for
+# android.frameworks.stats.IStats/default at ~2 Hz forever, but that AIDL
+# reporting service is unavailable in this container (the running statsd
+# exposes the distinct android.os.IStatsd) -- so every poll makes
+# servicemanager fire a ctl.interface_start that init rejects with
+# "Could not find 'aidl/android.frameworks.stats.IStats/default'",
+# spamming kmsg for the whole uptime. Nothing consumes the telemetry here.
+vendor/etc/init/pixelstats-vendor.rc

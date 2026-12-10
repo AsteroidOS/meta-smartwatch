@@ -1,0 +1,15 @@
+# The stock /vendor/build.prop has vendor.gralloc.disable_ubwc=0.
+# Qualcomm's init.qcom.early_boot.sh is meant to flip it to 1 for
+# Monaco/sw5100 (soc_hwid 517/486) but the container doesn't run that script
+# reliably. Without =1, QTI gralloc allocates UBWC buffers, and the only
+# launcher-eligible SDE SSPP (plane 70, DMA pipe) doesn't scan UBWC --
+# atomic-commit fails with -EINVAL and the launcher loops on
+# `prepare: validate failed`.
+vendor/build.prop|vendor.gralloc.disable_ubwc=1
+
+# The modem location engine starts sensor-assisted positioning (SAP=PREMIUM)
+# with every GNSS session and opens a sensor client on the ADSP sensor
+# process, which then throws (PD_ERR sensor_process SNS_SEE). ADSP recovery
+# is disabled, so every GNSS start panicked the kernel. Run the engine
+# standalone.
+vendor/etc/izat.conf|SAP=DISABLED
