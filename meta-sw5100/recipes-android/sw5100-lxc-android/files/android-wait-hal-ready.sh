@@ -20,7 +20,10 @@
 # "hidl:<lshal name>" entries, all of which must be registered.
 . /etc/default/sw5100
 FLAG=/run/android-hal-ready
-DEADLINE=$(( $(date +%s) + 35 ))   # hard wall-clock cap; never block the UI forever
+# The cap is measured on uptime: the wall clock is stepped forward early in
+# boot, often by more than the whole cap.
+uptime_s() { cut -d. -f1 /proc/uptime; }
+DEADLINE=$(( $(uptime_s) + 35 ))   # hard cap; never block the UI forever
 
 hal_ready() {
     pid=$(lxc-info -n android -p 2>/dev/null | awk '{print $2}')
@@ -37,7 +40,7 @@ hal_ready() {
     return 0
 }
 
-while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+while [ "$(uptime_s)" -lt "$DEADLINE" ]; do
     if hal_ready; then
         echo "android-hal-ready: registered: $SW5100_ANDROID_READY_HALS"
         : > "$FLAG"
