@@ -1,0 +1,23 @@
+# sol's kernel options on top of sw5100-common.fragment.
+
+# Bluetooth core and rfkill must be built in. As modules they fail with a
+# misleading EPERM ("could not insert 'bluetooth': Permission denied"); the
+# kernel log has the cause:
+#     rfkill: exports protected symbol rfkill_alloc
+# GKI forbids modules from exporting symbols in its protected namespace.
+# BT_BCM drives sol's Broadcom BCM4381 combo chip.
+CONFIG_RFKILL=y
+CONFIG_BT=y
+CONFIG_BT_BCM=y
+CONFIG_BT_HCIBTSDIO=y
+CONFIG_BT_HCIUART=y
+CONFIG_BT_HIDP=y
+CONFIG_BT_QCA=y
+CONFIG_BT_RFCOMM=y
+
+# The stock kernel has DEVTMPFS unset (Android's ueventd creates /dev nodes).
+# The AsteroidOS initramfs ships no static /dev nodes and mounts devtmpfs;
+# without it /dev stays empty, /dev/kmsg writes create a plain file, and init
+# waits forever for /dev/$sdcard_partition.
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
