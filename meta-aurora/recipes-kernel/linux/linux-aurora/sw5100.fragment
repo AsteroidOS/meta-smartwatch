@@ -1,7 +1,7 @@
+# aurora's kernel options on top of sw5100-common.fragment.
+
 CONFIG_GOOGLE_VOTABLE=m
 CONFIG_GOOGLE_LOGBUFFER=m
-CONFIG_I2C_CHARDEV=m
-CONFIG_QCOM_RAMDUMP=m
 CONFIG_REGMAP_QTI_DEBUGFS_ALLOW_WRITE=y
 
 # cdsp-loader (drivers/soc/qcom/qdsp6v2/cdsp-loader.c) registers
@@ -10,138 +10,6 @@ CONFIG_REGMAP_QTI_DEBUGFS_ALLOW_WRITE=y
 # eats 92s in the background. With the driver, the write goes through
 # PAS to the CDSP subsystem (or fails fast on missing firmware).
 CONFIG_MSM_CDSP_LOADER=m
-
-CONFIG_VT=y
-CONFIG_VT_CONSOLE=y
-CONFIG_VT_CONSOLE_SLEEP=y
-CONFIG_HW_CONSOLE=y
-CONFIG_CONSOLE_TRANSLATIONS=y
-CONFIG_DUMMY_CONSOLE=y
-CONFIG_LDISC_AUTOLOAD=y
-
-# Kernel-owned USB debug channel.
-CONFIG_USB_G_SERIAL=m
-CONFIG_U_SERIAL_CONSOLE=y
-
-# gcc-monaco/gdsc fail with "Failed to register GCC clocks" when
-# CONFIG_REGULATOR_PROXY_CONSUMER is set: the GDSC proxy-consumer path
-# does regulator_get(proxy) on an RPM regulator that is not up when the
-# clock controllers probe (-517, never resolves → no GCC clocks → dead
-# display + broken eMMC bus-scale → boot hang). With it unset the proxy
-# call is a no-op stub and GCC clocks register directly, matching the
-# stock device kernel. (proxy-consumer.ko is then not built.)
-# CONFIG_REGULATOR_PROXY_CONSUMER is not set
-
-# Namespaces — required by LXC for Halium.
-# monaco_GKI.config trims these (watches are RAM-constrained);
-# NAMESPACES/UTS/NET already =y so only these three are missing.
-# CONFIG_IPC_NS depends on CONFIG_SYSVIPC, which monaco_GKI ALSO trims
-# (# CONFIG_SYSVIPC is not set) — without this, olddefconfig silently
-# drops IPC_NS. SYSVIPC is a hard prerequisite of the (justified)
-# IPC_NS, and Android/LXC use SysV IPC anyway.
-CONFIG_SYSVIPC=y
-CONFIG_USER_NS=y
-CONFIG_PID_NS=y
-CONFIG_IPC_NS=y
-
-# LSM primary: AppArmor, matching UBPorts's running kernel on this hardware
-# (lsm=capability,apparmor). apparmor precedes selinux in CONFIG_LSM, so the
-# exclusive-LSM logic activates apparmor and never initialises selinux: selinuxfs
-# isn't registered and the Android container sees getenforce=Disabled boots
-# fine that way (vndservicemanager, apexd-bootstrap, and the display HALs all
-# run with selinux disabled).
-CONFIG_SECURITY_APPARMOR=y
-CONFIG_SECURITY_APPARMOR_HASH=y
-CONFIG_SECURITY_APPARMOR_HASH_DEFAULT=y
-CONFIG_SECURITY_PATH=y
-CONFIG_DEFAULT_SECURITY_APPARMOR=y
-CONFIG_LSM="landlock,lockdown,yama,loadpin,safesetid,integrity,apparmor,selinux,smack,tomoyo,bpf"
-
-# monaco_GKI.config sets CONFIG_QPNP_SMBLITE=m, but the kernel-tree
-# build of that driver fails — its smblite-shim.h includes
-# <misc/gvotable.h> which lives in the out-of-tree google-modules/bms
-# (Google builds qpnp-smblite as an external module via EXT_MODULES so
-# the gvotable header search path is set up via Module.symvers chaining).
-# Override to "not set" so the in-tree kernel build doesn't try this;
-# the driver is only buildable via the linux-aurora-modules EXT_MODULES
-# path once we add google-modules/bms (gvotable) and the kernel
-# drivers/power/supply/qcom as out-of-tree modules.
-# CONFIG_QCOM_POWER_SUPPLY is not set
-# CONFIG_QPNP_SMBLITE is not set
-# CONFIG_QTI_QBG is not set
-# CONFIG_MSM_SEB is not set
-# CONFIG_MSM_SEB_RPMSG is not set
-# CONFIG_MSM_SLATECOM is not set
-# CONFIG_MSM_SLATECOM_EVENT is not set
-# CONFIG_MSM_SLATECOM_INTERFACE is not set
-# CONFIG_MSM_SLATECOM_RPMSG is not set
-# CONFIG_MSM_SLATERSB is not set
-# CONFIG_MSM_SLATERSB_RPMSG is not set
-# CONFIG_QCOM_RPROC_SLATE is not set
-
-# CONFIG_RPMSG_QCOM_GLINK_SLATECOM is not set
-
-# Boot splash (psplash) via the bootloader continuous-splash buffer.
-#
-# psplash needs a legacy /dev/fb0. The SDE DRM driver deliberately has no fbdev
-# emulation, and on this command-mode panel the in-kernel drm_fb_helper modeset
-# is gated by SDE cont_splash and never lights the panel anyway. Instead, the
-# bootloader's cont_splash buffer (reserved splash_region) is *already* being
-# scanned out to the panel during boot, so qcom-cont-splash-fb (a tiny generic
-# fbdev driver, bound to an injected "qcom,cont-splash-fb" DT node) exposes that
-# live region as /dev/fb0 — psplash writes land in the buffer the display is
-# scanning and appear immediately, no DRM/modeset/kickoff.
-#
-# CONFIG_FB for the fbdev core; FRAMEBUFFER_CONSOLE stays off (EXPERT=y gates it
-# off) so nothing else draws on the splash. CONFIG_DRM_FBDEV_EMULATION is forced
-# OFF: its Kconfig default is 'y', and with it on the stock msm_drv.c references
-# msm_fbdev_init()/free() which this tree does not provide -> insmod fails.
-CONFIG_FB=y
-CONFIG_FB_QCOM_CONT_SPLASH=y
-# CONFIG_DRM_FBDEV_EMULATION is not set
-
-# Opportunistic suspend (autosleep) — the enabler for system suspend.
-#
-# AsteroidOS delegates power/suspend to mce (sailfishos/mce), which is
-# built WITH its wakelock + autosuspend state machine and has it enabled
-# by default (autosuspend_policy=ENABLED). At runtime mce's lwl_probe()
-# picks a kernel suspend model: SUSPEND_TYPE_AUTO iff /sys/power/autosleep
-# is writable, else EARLY iff /sys/power/state accepts "on", else NONE.
-# On this tree autosleep is absent and "on" is rejected, so mce resolves
-# to SUSPEND_TYPE_NONE: its suspend trigger is inert, so mce never hands
-# off and instead parks its "mce_mux" wakelock permanently — HW-observed,
-# /sys/power/wake_lock=[mce_mux] held continuously across display on/off,
-# and uptime==wall-time (the watch accumulates ~0s of suspend). This is
-# THE reason aurora never sleeps below the active-idle floor (~36-55mA).
-#
-# CONFIG_PM_AUTOSLEEP=y creates /sys/power/autosleep -> mce auto-detects
-# SUSPEND_TYPE_AUTO, releases mce_mux on display-blank and writes "mem"
-# to autosleep, arming kernel opportunistic suspend: the kernel then
-# suspends-to-RAM whenever every wakeup source is released. Prereqs are
-# already met (PM_SLEEP/PM_WAKELOCKS/SUSPEND all =y); PM_AUTOSLEEP only
-# depends on PM_SLEEP, so this is a self-contained single-symbol enable.
-#
-# Deliberate divergence from stock WearOS GKI (which leaves this unset):
-# WearOS reaches deep sleep via Android's userspace SystemSuspend/
-# libsuspend, coordinating /sys/power/wakeup_count -> "mem" itself. We do
-# not run that coordinator; mce is ours, and mce's clean backend is
-# kernel autosleep. Enabling it here is the aurora-specific way to give
-# our existing coordinator a working trigger, not a convergence toward
-# Google's config.
-#
-# NB this is the necessary enabler, not the whole fix: with autosleep
-# armed the kernel still won't suspend while the Android LXC container
-# holds wakeup sources (EPOLLWAKEUP/timerfd) or has a task that refuses
-# to freeze -- that container-side release is a separate, userspace fix.
-CONFIG_PM_AUTOSLEEP=y
-
-# Virtual HCI device — backs /dev/vhci, which bluebinder writes HCI
-# packets to so the kernel BlueZ stack sees them as if they came from a
-# real controller. The QCA BT chip on this watch is owned by the Android
-# vendor.bluetooth-1-0-qti HAL inside the LXC container; bluebinder
-# proxies binder→/dev/vhci to expose it to BlueZ on the host side. With
-# this off, /dev/vhci doesn't exist and bluebinder has nowhere to write.
-CONFIG_BT_HCIVHCI=m
 
 # Google sets this so a kernel panic ends in a secure watchdog bite that
 # hands the SoC to their ramdump pipeline (SDI + download-mode cookie). We
@@ -152,14 +20,3 @@ CONFIG_BT_HCIVHCI=m
 # PSCI like a clean reboot and the ramoops console and panic record survive
 # into the next boot's pstore, where systemd-pstore archives them.
 # CONFIG_QCOM_FORCE_WDOG_BITE_ON_PANIC is not set
-
-# Qualcomm ships this off in monaco_GKI.config because Android's WiFi
-# framework (wificond/WifiStateMachine) enables nl80211 powersave itself
-# once a network connects. We run connman, which never touches the knob,
-# so every wdev kept cfg80211's initial value: powersave OFF, i.e. the
-# WLAN chip in full-active RX around the clock — measured at ~320 mW on
-# the charger ammeter (2026-07-21), both awake AND across AP suspend,
-# the single largest battery drain on this watch. Upstream's default is
-# y; restore it so the driver comes up in IMPS/BMPS without needing a
-# userspace `iw dev wlan0 set power_save on`.
-CONFIG_CFG80211_DEFAULT_PS=y
