@@ -44,6 +44,7 @@ SRC_URI = "\
   file://0013-nanohub-drop-packets-when-the-channel-is-closed.patch \
   file://0014-nanohub-update-channels-that-drop-packets-on-close.patch \
   file://0015-nanohub-per-channel-receive-quota-and-io_stats.patch \
+  file://0016-dhd-register-the-primary-interface-with-the-platform-MAC.patch \
   file://mcu_display-Kbuild \
   file://sol_vidc_stub.c \
   file://sol-vidc-stub-Kbuild \

@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Thu, 24 Dec 2026 14:02:02 +0100
+Subject: [PATCH] dhd: register the primary interface with the platform MAC
+
+With GET_CUSTOM_MAC_ENABLE, dhd_preinit_ioctls() sets the platform's MAC
+(on sol the factory address from /chosen/config/wlan_mac1) in the dongle
+at the first up. The netdev was registered before that with the address
+the dongle reported at attach, a random one on Broadcom's test OUI, so
+wlan0 changed its address at its first up. Userspace that names
+networks after the interface address while it is still down (connman's
+wifi_<mac>_... service ids) then saw a different address on every boot.
+
+Register the primary interface with the platform MAC when there is one.
+
+Upstream-Status: Inappropriate [sol-specific: AsteroidOS reads the address before the first up]
+---
+ dhd_linux.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/private/google-modules/wlan/syna/dhd4381/dhd_linux.c b/private/google-modules/wlan/syna/dhd4381/dhd_linux.c
+index 47299d2..bae4f82 100644
+--- a/private/google-modules/wlan/syna/dhd4381/dhd_linux.c
++++ b/private/google-modules/wlan/syna/dhd4381/dhd_linux.c
+@@ -13296,6 +13296,12 @@ dhd_register_if(dhd_pub_t *dhdp, int ifidx, bool need_rtnl_lock)
+ 		net->netdev_ops = &dhd_ops_pri;
+ 		if (!ETHER_ISNULLADDR(dhd->pub.mac.octet))
+ 			memcpy(temp_addr, dhd->pub.mac.octet, ETHER_ADDR_LEN);
++#ifdef GET_CUSTOM_MAC_ENABLE
++		/* Register with the platform's MAC, which preinit sets in the dongle
++		 * on the first up, so the address does not change at that point.
++		 */
++		wifi_platform_get_mac_addr(dhd->adapter, temp_addr);
++#endif /* GET_CUSTOM_MAC_ENABLE */
+ 	} else {
+ 		/*
+ 		 * We have to use the primary MAC for virtual interfaces
+-- 
+2.98.0
+
