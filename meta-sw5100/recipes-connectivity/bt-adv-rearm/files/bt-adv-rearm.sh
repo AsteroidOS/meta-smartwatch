@@ -10,9 +10,9 @@
 # again. Restarting btsyncd does exactly that (MGMT Remove Advertising + Add
 # Extended Advertising).
 #
-# Seen identically on sol and aurora, so the bug is in shared code (kernel
-# Bluetooth host / bluez), not in this device. This is a device-scoped
-# workaround until it is fixed there; drop it once a toggle advertises again.
+# The bug is in shared code (kernel Bluetooth host / bluez), not in the
+# device. This is a device-side workaround until it is fixed there; drop it
+# once a toggle advertises again.
 set -u
 
 UNIT=asteroid-btsyncd
@@ -23,9 +23,9 @@ restart_btsyncd() {
     # No user session yet (early boot): btsyncd will register fresh when it starts.
     [ -S "/run/user/$uid/bus" ] || return 0
     if su -s /bin/sh "$USER_NAME" -c "XDG_RUNTIME_DIR=/run/user/$uid systemctl --user try-restart $UNIT"; then
-        echo "aurora-bt-adv-rearm: Bluetooth powered on -- restarted $UNIT to re-register advertising"
+        echo "bt-adv-rearm: Bluetooth powered on -- restarted $UNIT to re-register advertising"
     else
-        echo "aurora-bt-adv-rearm: Bluetooth powered on -- restarting $UNIT failed"
+        echo "bt-adv-rearm: Bluetooth powered on -- restarting $UNIT failed"
     fi
 }
 
