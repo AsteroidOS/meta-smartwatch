@@ -1,0 +1,9 @@
+# The vendor `on late-fs` (init.sw5100.rc) opens with
+# `wait_for_prop hwservicemanager.ready true`; without it init cannot park in
+# late-fs before the composer starts.
+vendor/etc/init/hw/init.*.rc|^[[:space:]]*wait_for_prop hwservicemanager\.ready
+# The container has no userdata block device (/data is tmpfs), and its
+# `latemount,wait` makes mount_all --late run `vdc cryptfs mountFstab`, which
+# blocks in vold forever, so init never reaches `class_start hal`. Sign of it:
+# every early_hal service runs, no hal service does.
+vendor/etc/fstab.*|^[[:space:]]*/dev/block/bootdevice/by-name/userdata[[:space:]]

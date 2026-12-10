@@ -1,0 +1,9 @@
+# Monaco plane 70, the only plane the launcher can use, cannot scan UBWC, so
+# the atomic commit fails with EINVAL ("plane70 ubwc not supported") and the
+# panel stays dark. The allocator and the composer read the property only at
+# startup. libhybris also needs its disable-ubwc-usage patch.
+vendor/build.prop|vendor.gralloc.disable_ubwc=1
+# The health HAL is masked. The QTI audio HAL's battery listener waits for
+# android.hardware.health.IHealth/default forever, inside PulseAudio's
+# module-droid-card, so PulseAudio never starts.
+vendor/build.prop|vendor.audio.feature.battery_listener.enable=false

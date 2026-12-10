@@ -1,0 +1,21 @@
+# composer3 allows one client and surfaceflinger takes it, so
+# asteroid-launcher's createClient fails with EX_SERVICE_SPECIFIC 6. The
+# launcher is the compositor here.
+surfaceflinger
+# No framework: zygote aborts on an empty BOOTCLASSPATH and init restarts it
+# every ~5 s, each time taking the zygote_kwl wakelock and restarting
+# audioserver.
+zygote
+# PulseAudio owns audio. module-droid-card loads audio.primary in-process, and
+# with audioserver as a second owner of the HAL and the AudioReach graph, PA
+# blocks in futex_wait for good.
+audioserver
+# Brings up the modem subsystem at `on boot`; nothing here uses the modem
+# until GPS returns.
+vendor.modem_svc
+# Crash-loop here: time_daemon (no CAP_SYS_TIME in the container's bounding
+# set), vendor.per_mgr (exits 255) and vendor.per_proxy (started off per_mgr).
+# Together 36 starts a minute, which keeps the watch from staying asleep.
+time_daemon
+vendor.per_mgr
+vendor.per_proxy
