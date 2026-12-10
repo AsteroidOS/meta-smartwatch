@@ -1,0 +1,17 @@
+[Unit]
+Description=Map the Android logical partitions inside super
+DefaultDependencies=no
+# libdevmapper's udev rules give a dm device its by-id link only for an event
+# udev sees with the device's cookie; a device created before udevd runs is
+# never linked, and its fstab mount would wait for nothing.
+After=systemd-udevd.service systemd-tmpfiles-setup-dev.service
+Before=local-fs-pre.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/sw5100-dm-super
+
+[Install]
+WantedBy=local-fs-pre.target
