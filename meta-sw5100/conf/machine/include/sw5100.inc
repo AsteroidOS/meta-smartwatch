@@ -44,3 +44,6 @@ IMAGE_INSTALL += "wireless-regdb-static"
 
 # The Android container runs under LXC.
 IMAGE_INSTALL += "lxc"
+
+# Keeps eMMC partition probing off the boot path.
+IMAGE_INSTALL += "sw5100-partitions"
