@@ -1,0 +1,19 @@
+[Unit]
+Description=Start the remote processors the Android container needs
+# After the modules: a subsystem's transport must be loaded before it runs
+# (sol's QRTR transport, qrtr-smd, loaded with the ADSP already up resets the
+# SoC). No default dependencies, which would order this after basic.target,
+# behind a container that starts before it.
+DefaultDependencies=no
+After=systemd-modules-load.service
+RequiresMountsFor=/android/vendor/firmware_mnt
+Before=lxc-android.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/sw5100-remoteproc-start
+
+[Install]
+WantedBy=multi-user.target
