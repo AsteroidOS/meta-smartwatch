@@ -12,3 +12,7 @@ vendor/etc/init/hw/*configfs*.rc
 # wakeup source active and the watch never suspends (seen after 27 h uptime:
 # Rmem full, 7450 drops). AsteroidOS reads the battery through power_supply.
 vendor/etc/init/android.hardware.health-service.eos.rc
+
+# Qualcomm's BT HAL does not drive sol's Broadcom chip and would race the AIDL
+# pixel_watch HAL that bluebinder proxies.
+vendor/etc/init/*bluetooth@1.0-service-qti*.rc

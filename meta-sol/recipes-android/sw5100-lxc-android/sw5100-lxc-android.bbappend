@@ -43,6 +43,7 @@ SRC_URI:append:sol = " \
     file://android-audio-policy.service \
     file://android-audio-policy.sh \
     file://lxc-android-sol.conf \
+    file://bluebinder-sol.conf \
     https://mowerk.net/asteroidos/sol/sol-halium-a14-1.0.img.zst;name=container;unpack=0 \
     https://mowerk.net/asteroidos/sol/sol-sensors-hidl-1.0.tar.gz;name=sensorshidl;subdir=sensors-hidl \
     https://mowerk.net/asteroidos/sol/sol-hwc2-aidl-1.0.tar.gz;name=hwc2aidl;subdir=hwc2-aidl \
@@ -83,6 +84,8 @@ do_install:append:sol() {
     install -d ${D}${systemd_unitdir}/system/lxc-android.service.d
     install -m 0644 ${UNPACKDIR}/lxc-android-sol.conf \
         ${D}${systemd_unitdir}/system/lxc-android.service.d/50-sol.conf
+    install -m 0644 ${UNPACKDIR}/bluebinder-sol.conf \
+        ${D}${systemd_unitdir}/system/bluebinder.service.d/60-sol.conf
 }
 
 # Runs at rootfs time ($D set) and on the watch. Unpack beside the image and
@@ -112,4 +115,5 @@ FILES:${PN}:append:sol = " \
     ${systemd_unitdir}/system/hybris-apex.service \
     ${systemd_unitdir}/system/hybris-lib-overlay.service \
     ${systemd_unitdir}/system/android-audio-policy.service \
-    ${systemd_unitdir}/system/lxc-android.service.d"
+    ${systemd_unitdir}/system/lxc-android.service.d \
+    ${systemd_unitdir}/system/bluebinder.service.d/60-sol.conf"
