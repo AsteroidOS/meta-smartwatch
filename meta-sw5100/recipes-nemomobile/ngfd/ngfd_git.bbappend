@@ -1,4 +1,4 @@
-# Aurora vibrates through cs40l26's FF_PERIODIC sine via ffmemless, with
+# cs40l26 vibrates through its FF_PERIODIC sine via ffmemless, with
 # meta-asteroid's 0003-ffmemless-support-FF_PERIODIC-only-haptic-drivers
 # patch. Single-shot events play the default fall-back effect for
 # haptic.duration ms, set per event below. Alarm and ringtone play the
@@ -6,10 +6,10 @@
 # pause until the client stops them. cs40l26's BUZZGEN caps a single
 # effect at ~1020ms (255 * 4ms).
 
-FILESEXTRAPATHS:prepend:aurora := "${THISDIR}/ngfd:"
+FILESEXTRAPATHS:prepend:sw5100 := "${THISDIR}/ngfd:"
 
-do_install:append:aurora() {
-    # Aurora vibrates through ffmemless only; the droid-vibrator plugin
+do_install:append:sw5100() {
+    # The watch vibrates through ffmemless only; the droid-vibrator plugin
     # isn't installed (Android-13's vibrator HAL is a dead stub here), so
     # drop it from plugins-optional to avoid a spurious
     # "unable to open plugin 'droid-vibrator'" ERROR at every ngfd start.
