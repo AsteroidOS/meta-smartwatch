@@ -39,16 +39,27 @@ S = "${UNPACKDIR}"
 #  SW5100_ANDROID_BIND_PARTITIONS  /android/<partition>s bound read-only into
 #                                  the container
 #  SW5100_ANDROID_DATA_SIZE        size of the container's /data tmpfs
-#  SW5100_ANDROID_READY_HALS       HALs android-hal-ready.service waits for,
-#                                  "hidl:<lshal name>" entries
+#  SW5100_ANDROID_READY_HALS       what android-hal-ready.service waits for:
+#                                  "hidl:<lshal name>", "proc:<argv0>" and
+#                                  "prop:<name>=<value>" entries
+#  SW5100_ANDROID_READY_TIMEOUT    the most it waits, in seconds
+#  SW5100_ANDROID_FLATTENED_APEX   auto, 1 or 0: the container image keeps
+#                                  flattened APEXes in /apex (see the start
+#                                  script)
+#  SW5100_ANDROID_SELINUX_POLICY   auto, 1 or 0: load the image's SELinux
+#                                  policy before the container starts
 SW5100_ANDROID_BIND_PARTITIONS ?= "vendor vendor_dlkm"
 SW5100_ANDROID_DATA_SIZE ?= "512M"
 SW5100_ANDROID_READY_HALS ?= "hidl:IComposer/default hidl:IBluetoothHci/default hidl:IDevicesFactory/default"
+SW5100_ANDROID_READY_TIMEOUT ?= "35"
+SW5100_ANDROID_FLATTENED_APEX ?= "auto"
+SW5100_ANDROID_SELINUX_POLICY ?= "auto"
 
 # Device data lives in /usr/share/sw5100-lxc-android/ (formats: see
 # sw5100-lxc-android-start.sh). A device adds its mask-rc.list,
-# disable-services.list, delete-lines.list, props.list and overlay/ to
-# SRC_URI from a bbappend; they are installed after the defaults here.
+# disable-services.list, delete-lines.list, props.list, overlay/ and
+# pre-start-hooks/ (installed as pre-start.d/) to SRC_URI from a bbappend;
+# they are installed after the defaults here.
 #
 # defaults/overlay holds the rc files of all three servicemanagers
 # (servicemanager, hwservicemanager, vndservicemanager). Each runs the stock
@@ -189,6 +200,9 @@ do_install() {
         SW5100_ANDROID_BIND_PARTITIONS "${SW5100_ANDROID_BIND_PARTITIONS}" \
         SW5100_ANDROID_DATA_SIZE "${SW5100_ANDROID_DATA_SIZE}" \
         SW5100_ANDROID_READY_HALS "${SW5100_ANDROID_READY_HALS}" \
+        SW5100_ANDROID_READY_TIMEOUT "${SW5100_ANDROID_READY_TIMEOUT}" \
+        SW5100_ANDROID_FLATTENED_APEX "${SW5100_ANDROID_FLATTENED_APEX}" \
+        SW5100_ANDROID_SELINUX_POLICY "${SW5100_ANDROID_SELINUX_POLICY}" \
         > ${D}${sysconfdir}/default/sw5100
     chmod 0644 ${D}${sysconfdir}/default/sw5100
 
@@ -208,6 +222,10 @@ do_install() {
         fi
     done
     find ${D}${datadir}/sw5100-lxc-android/overlay -type f -exec chmod 0644 {} +
+    if [ -d ${UNPACKDIR}/pre-start-hooks ]; then
+        install -d ${D}${datadir}/sw5100-lxc-android/pre-start.d
+        install -m 0755 ${UNPACKDIR}/pre-start-hooks/*.sh ${D}${datadir}/sw5100-lxc-android/pre-start.d/
+    fi
 
     # journald drop-in: keep journald from ingesting kmsg. Vendor kernel
     # drivers (eg: sw5100_bms) storm kmsg when no Android daemon is feeding
