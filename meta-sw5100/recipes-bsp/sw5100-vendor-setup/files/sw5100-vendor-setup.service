@@ -1,0 +1,12 @@
+[Unit]
+Description=Re-probe devices whose firmware is in the vendor image
+After=systemd-modules-load.service
+RequiresMountsFor=/android/vendor
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/sw5100-vendor-setup
+
+[Install]
+WantedBy=multi-user.target
