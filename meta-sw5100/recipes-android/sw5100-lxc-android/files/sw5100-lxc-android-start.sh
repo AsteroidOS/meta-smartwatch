@@ -254,6 +254,11 @@ for g in /config/usb_gadget/*; do
     done
 done
 
+# With sw5100-dm-super installed, fstab mounts system_dlkm and metadata into
+# the container root and the modem partition at /android/vendor/firmware_mnt;
+# otherwise the three mounts below do.
+if [ ! -e /etc/default/sw5100-dm-super ]; then
+
 # system_dlkm (kernel modules for the Android container) -- UBPorts
 # mounts /dev/mapper/system_dlkm_b at $ROOTFS/system_dlkm. The
 # dm device is created by aurora-vendor-mount.service.
@@ -279,6 +284,8 @@ if [ -b /dev/mmcblk0p44 ] && [ -d $ROOTFS/vendor/firmware_mnt ]; then
             /dev/mmcblk0p44 $ROOTFS/vendor/firmware_mnt 2>/dev/null && \
             echo "lxc-android: mounted vendor firmware_mnt"
     fi
+fi
+
 fi
 
 # /data: vold/init_user0 need a writable fs here. tmpfs is ephemeral but
