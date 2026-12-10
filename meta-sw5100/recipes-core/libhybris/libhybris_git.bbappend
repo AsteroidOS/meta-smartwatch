@@ -26,4 +26,7 @@ SRC_URI:append:sw5100 = " file://libhybris-a13-hooks.patch \
 # in its own systemd-user unit -- brittle, easy to forget. Setting it
 # here means every libhybris consumer uses the right path
 # unconditionally; per-service overrides still work if needed.
-EXTRA_OECONF:append:sw5100 = " --with-default-hybris-ld-library-path=/var/lib/lxc/android/rootfs/system/lib:/system/lib:/vendor/lib:/usr/libexec/hal-droid/system/lib:/var/lib/lxc/android/rootfs/apex/com.android.runtime/lib/bionic"
+# A device whose host system is not the container's sets its own
+# SW5100_HYBRIS_LD_LIBRARY_PATH.
+SW5100_HYBRIS_LD_LIBRARY_PATH ?= "/var/lib/lxc/android/rootfs/system/lib:/system/lib:/vendor/lib:/usr/libexec/hal-droid/system/lib:/var/lib/lxc/android/rootfs/apex/com.android.runtime/lib/bionic"
+EXTRA_OECONF:append:sw5100 = " --with-default-hybris-ld-library-path=${SW5100_HYBRIS_LD_LIBRARY_PATH}"

@@ -13,8 +13,21 @@
 #   props.list            <path>|<key>=<value>: the key's line is replaced,
 #                         or appended if the file has none
 #   overlay/<path>        whole files bound over <path> in the container root
+#   pre-start.d/*.sh      device hooks, run in order just before lxc-start;
+#                         a failing hook is logged, not fatal
 # Every step skips targets that are already mount points, so a restart of the
 # container keeps what the first start set up.
+#
+# Two kinds of container image are handled, detected from the image itself:
+# - a Halium image with its APEXes under /system/apex (bound into /apex here,
+#   apexd mounts the rest);
+# - an image with flattened APEXes already in /apex and no apexd. Its linker
+#   config is generated here, and init.rc is patched to keep /apex across
+#   init's own /apex tmpfs mounts and to skip what blocks a HAL-only
+#   container. SW5100_ANDROID_FLATTENED_APEX=1/0 overrides the detection.
+# With selinuxfs available (an SELinux kernel), the image's split policy is
+# compiled and loaded before the container starts; SW5100_ANDROID_SELINUX_POLICY
+# =1/0 overrides that detection.
 
 # Redirect stdout+stderr to /var/log/lxc-android.log on the loop
 # rootfs ext4 -- journald silently drops this service's output for reasons
@@ -44,6 +57,7 @@ fi
 # bind-mounted from the host and persists across runs; init (the property writer)
 # SIGSEGVs if it re-mmaps a stale area left by a previous run.
 rm -rf /dev/__properties__/* 2>/dev/null
+mkdir -p /dev/__properties__ /dev/socket
 
 # Clean ephemeral mounts left over from a previous container run. /apex, /data
 # and /mnt are tmpfs we (re)create below, but the rootfs .mount keeps $ROOTFS
@@ -55,6 +69,26 @@ rm -rf /dev/__properties__/* 2>/dev/null
 for _m in apex data mnt; do
     umount -R "$ROOTFS/$_m" 2>/dev/null || umount -l "$ROOTFS/$_m" 2>/dev/null || true
 done
+
+# Image kind, detected after the cleanup above: a previous run's /apex binds
+# would look like a flattened image.
+FLATTENED_APEX=${SW5100_ANDROID_FLATTENED_APEX:-auto}
+if [ "$FLATTENED_APEX" = auto ]; then
+    FLATTENED_APEX=0
+    [ -x "$ROOTFS/apex/com.android.runtime/bin/linker" ] && FLATTENED_APEX=1
+fi
+SELINUX_POLICY=${SW5100_ANDROID_SELINUX_POLICY:-auto}
+if [ "$SELINUX_POLICY" = auto ]; then
+    SELINUX_POLICY=0
+    grep -qw selinuxfs /proc/filesystems 2>/dev/null && SELINUX_POLICY=1
+fi
+echo "lxc-android: flattened apex=$FLATTENED_APEX selinux policy=$SELINUX_POLICY"
+# Read by the mount hook (mount-binder.sh).
+if [ "$FLATTENED_APEX" = 1 ]; then
+    : > /run/lxc-android-flattened-apex
+else
+    rm -f /run/lxc-android-flattened-apex
+fi
 
 # Mount binderfs on the host (Android-13 IPC). bind into container via
 # the lxc config's `lxc.mount.entry = /dev/binderfs dev/binderfs ...`.
@@ -302,6 +336,28 @@ if [ -d "$ROOTFS/data" ] && ! mountpoint -q "$ROOTFS/data"; then
     fi
 fi
 
+# Flattened image: /linkerconfig must be writable (init writes bootstrap stubs
+# there and the real ld.config.txt is generated into it), and the config is
+# generated now. linkerconfig is normally driven by apexd, which never runs
+# here (with flattened apexes it hangs and its reboot_on_failure kills the
+# container). Without a config, binaries fail with status 127 and vendor HALs
+# with "cannot execv", although the files exist.
+if [ "$FLATTENED_APEX" = 1 ]; then
+    if ! mountpoint -q "$ROOTFS/linkerconfig"; then
+        mount -t tmpfs -o rw,mode=0755,size=8M android_linkerconfig "$ROOTFS/linkerconfig" \
+            && echo "lxc-android: mounted tmpfs /linkerconfig"
+    fi
+    if [ -x "$ROOTFS/apex/com.android.runtime/bin/linkerconfig" ]; then
+        mount -t proc proc "$ROOTFS/proc" 2>/dev/null
+        mount --rbind /dev "$ROOTFS/dev" 2>/dev/null; mount --make-rslave "$ROOTFS/dev" 2>/dev/null
+        mount --rbind /sys "$ROOTFS/sys" 2>/dev/null; mount --make-rslave "$ROOTFS/sys" 2>/dev/null
+        chroot "$ROOTFS" /apex/com.android.runtime/bin/linkerconfig --target /linkerconfig 2>&1 \
+            | grep -viE "^linker: |^WARNING: linker" | head -3
+        umount -R "$ROOTFS/sys" 2>/dev/null; umount -R "$ROOTFS/dev" 2>/dev/null; umount "$ROOTFS/proc" 2>/dev/null
+        echo "lxc-android: linkerconfig -> $(ls "$ROOTFS/linkerconfig" 2>/dev/null | tr '\n' ' ')"
+    fi
+fi
+
 # /mnt tmpfs + bind /persist into /mnt/vendor/persist
 if ! mountpoint -q $ROOTFS/mnt; then
     mount -t tmpfs android_mnt $ROOTFS/mnt
@@ -313,28 +369,233 @@ if mountpoint -q /persist && ! mountpoint -q $ROOTFS/mnt/vendor/persist; then
 fi
 
 # /apex: bind the flattened runtime/art/i18n apexes baked into the rootfs (apexd
-# mounts the rest inside the container), matching UBPorts.
-if ! mountpoint -q $ROOTFS/apex; then
+# mounts the rest inside the container), matching UBPorts. A flattened image
+# has them in /apex already; a tmpfs over it would hide the linker.
+if [ "$FLATTENED_APEX" = 1 ]; then
+    echo "lxc-android: /apex populated in the image, leaving it alone"
+elif ! mountpoint -q $ROOTFS/apex; then
     mount -t tmpfs -o mode=755 android_apex $ROOTFS/apex
 fi
-for apex in com.android.runtime com.android.art com.android.i18n; do
-    dst=$ROOTFS/apex/$apex
-    if mountpoint -q "$dst"; then
-        continue
+if [ "$FLATTENED_APEX" != 1 ]; then
+    for apex in com.android.runtime com.android.art com.android.i18n; do
+        dst=$ROOTFS/apex/$apex
+        if mountpoint -q "$dst"; then
+            continue
+        fi
+        # Halium may ship the apex as a bare dir or with a .release/.debug
+        # suffix; pick whichever exists (matches UBPorts mount-android-partitions).
+        for suffix in .release .debug ""; do
+            src=$ROOTFS/system/apex/$apex$suffix
+            if [ -d "$src" ]; then
+                mkdir -p "$dst"
+                mount --bind "$src" "$dst"
+                mount -o remount,ro,bind "$dst"
+                echo "lxc-android: bound $apex (from $(basename "$src"))"
+                break
+            fi
+        done
+    done
+fi
+
+# SELinux: mount selinuxfs and load a policy. `/init second_stage` skips
+# first-stage init, which normally does both. Without selinuxfs init cannot set
+# any property and stalls at 2 processes; with selinuxfs but no policy it blocks
+# at wait_for_coldboot_done. androidboot.selinux=permissive on the kernel
+# command line keeps denials logged, not enforced.
+setup_selinux() {
+    if ! mountpoint -q /sys/fs/selinux 2>/dev/null; then
+        mkdir -p /sys/fs/selinux 2>/dev/null
+        if mount -t selinuxfs selinuxfs /sys/fs/selinux 2>/dev/null; then
+            echo "lxc-android: mounted selinuxfs"
+        else
+            echo "lxc-android: WARNING selinuxfs mount failed" >&2
+            return 0
+        fi
     fi
-    # Halium may ship the apex as a bare dir or with a .release/.debug
-    # suffix; pick whichever exists (matches UBPorts mount-android-partitions).
-    for suffix in .release .debug ""; do
-        src=$ROOTFS/system/apex/$apex$suffix
-        if [ -d "$src" ]; then
-            mkdir -p "$dst"
-            mount --bind "$src" "$dst"
-            mount -o remount,ro,bind "$dst"
-            echo "lxc-android: bound $apex (from $(basename "$src"))"
-            break
+
+    # Already loaded (a container restart)? Reloading would re-label the
+    # running host for no gain.
+    if [ -s /sys/fs/selinux/policy ] 2>/dev/null; then
+        echo "lxc-android: SELinux policy already loaded ($(wc -c < /sys/fs/selinux/policy) bytes)"
+        return 0
+    fi
+
+    # Compile exactly the pieces selinux_setup would. The mapping file must match
+    # the vendor's expected platform version, which vendor states itself.
+    vers=$(tr -d '[:space:]' < "$ROOTFS/vendor/etc/selinux/plat_sepolicy_vers.txt" 2>/dev/null || true)
+    if [ -z "$vers" ]; then
+        echo "lxc-android: WARNING no plat_sepolicy_vers.txt, skipping policy" >&2
+        return 0
+    fi
+
+    set -- "$ROOTFS/system/etc/selinux/plat_sepolicy.cil" \
+           "$ROOTFS/system/etc/selinux/mapping/$vers.cil" \
+           "$ROOTFS/system_ext/etc/selinux/system_ext_sepolicy.cil" \
+           "$ROOTFS/system_ext/etc/selinux/mapping/$vers.cil" \
+           "$ROOTFS/product/etc/selinux/product_sepolicy.cil" \
+           "$ROOTFS/product/etc/selinux/mapping/$vers.cil" \
+           "$ROOTFS/vendor/etc/selinux/plat_pub_versioned.cil" \
+           "$ROOTFS/vendor/etc/selinux/vendor_sepolicy.cil"
+    for f in "$@"; do
+        if [ ! -f "$f" ]; then
+            echo "lxc-android: WARNING missing policy piece $f, skipping" >&2
+            return 0
         fi
     done
-done
+
+    out=/run/lxc-android-sepolicy.bin
+    if ! "$ROOTFS/system/bin/secilc" -m -M true -G -N -c 30 "$@" -o "$out" -f /dev/null 2>/dev/null; then
+        echo "lxc-android: WARNING secilc failed, container will stall in init" >&2
+        return 0
+    fi
+
+    # Must be a single write(): selinuxfs 'load' takes the policy in one go, and
+    # cat's 128K chunks fail silently.
+    sz=$(wc -c < "$out")
+    if dd if="$out" of=/sys/fs/selinux/load bs="$sz" count=1 2>/dev/null; then
+        echo "lxc-android: SELinux policy loaded ($sz bytes, enforce=$(cat /sys/fs/selinux/enforce 2>/dev/null))"
+    else
+        echo "lxc-android: WARNING policy load failed" >&2
+    fi
+    rm -f "$out"
+}
+if [ "$SELINUX_POLICY" = 1 ]; then
+    setup_selinux
+fi
+
+# Device hooks. After the SELinux step, so a hook can mount with a context=,
+# and before lxc-start, so Android init sees what they set up.
+if [ -d "$DATA/pre-start.d" ]; then
+    for hook in "$DATA"/pre-start.d/*.sh; do
+        [ -f "$hook" ] || continue
+        if sh "$hook"; then
+            echo "lxc-android: ran pre-start.d/${hook##*/}"
+        else
+            echo "lxc-android: WARNING pre-start.d/${hook##*/} failed" >&2
+        fi
+    done
+fi
+
+# Flattened image: patch init.rc to restore /apex. The mount hook stashes the
+# image's /apex at /postinstall before init starts, and init mounts a tmpfs over
+# /apex several times. The rebind must use init's own `mount` builtin: every
+# mount binary in the container needs /apex/.../linker, which is what is
+# missing. The base is the mounted image's init.rc, so its existing edits stay.
+APEX_STASH=/postinstall
+INIT_RC="$ROOTFS/system/etc/init/hw/init.rc"
+if [ "$FLATTENED_APEX" = 1 ] && [ -d "$ROOTFS$APEX_STASH" ] && [ -f "$INIT_RC" ] \
+        && ! mountpoint -q "$INIT_RC"; then
+    _irc=/run/lxc-android-init.rc
+    awk -v stash="$APEX_STASH" '
+        # Rules that rewrite $0 must come before the print rule below.
+        #
+        # Keep init from mounting its own binderfs. The host binderfs is bound
+        # in, and binder contexts do not span instances, so a second mount would
+        # cut libhybris off from the container composer.
+        /^[[:space:]]*mount binder binder \/dev\/binderfs/ {
+            $0 = "    # LXC-ANDROID: host binderfs bound in instead -- " $0
+        }
+        # installkey enables FBE on /data, which fails on tmpfs, and init then
+        # reboots the container (enablefilecrypto_failed).
+        /^[[:space:]]*installkey \/data[[:space:]]*$/ {
+            $0 = "    # LXC-ANDROID: no FBE on a tmpfs /data -- " $0
+        }
+        # Without an FBE key every encryption=Require mkdir fails and init reboots;
+        # DeleteIfNecessary even deletes the directory. Downgrade them to None so the
+        # directories are still created with the right owner and mode.
+        /^[[:space:]]*mkdir .*encryption=(Require|Attempt|DeleteIfNecessary)/ {
+            sub(/encryption=(Require|Attempt|DeleteIfNecessary)/, "encryption=None")
+        }
+        # The rules below drop waits and blocking execs that never return in a
+        # HAL-only container (tmpfs /data, flattened apexes, no apexd, no A/B
+        # update). Each one parks init before class_start hal.
+        #
+        # update_verifier: blocks in pipe_read; there is no update to verify.
+        /^[[:space:]]*exec_start update_verifier/ {
+            $0 = "    # LXC-ANDROID: no A/B update to verify here -- " $0
+        }
+        # apexd execs such as apexd-snapshotde: apexd never runs here.
+        /^[[:space:]]*exec_start apexd/ {
+            $0 = "    # LXC-ANDROID: apexes are flattened, apexd never runs -- " $0
+        }
+        # start zygote: no framework in a HAL-only container. An explicit start
+        # overrides `disabled`.
+        /^[[:space:]]*start zygote(_secondary)?[[:space:]]*$/ {
+            $0 = "    # LXC-ANDROID: no framework in a HAL-only container -- " $0
+        }
+        # init_user0 is a builtin, but it calls vold and hangs the same way.
+        /^[[:space:]]*init_user0[[:space:]]*$/ {
+            $0 = "    # LXC-ANDROID: no real user0 on a tmpfs /data -- " $0
+        }
+        # Every exec of vdc is a waiting call into vold (checkpoint markBootAttempt,
+        # keymaster earlyBootEnded, ...) and hangs.
+        /^[[:space:]]*exec .*\/system\/bin\/vdc / {
+            $0 = "    # LXC-ANDROID: vold lifecycle is meaningless on tmpfs /data -- " $0
+        }
+        # apexd.status is never set because apexd never runs. Dropping the wait
+        # beats setting it early: something rewrites it after a manual setprop.
+        /^[[:space:]]*wait_for_prop apexd\.status activated[[:space:]]*$/ {
+            $0 = "    # LXC-ANDROID: apexes are flattened, apexd never runs -- " $0
+        }
+        { print }
+        # Rebind the stash over /apex at the start of each early stage.
+        /^on (early-init|init|late-init|post-fs|post-fs-data)$/ {
+            print "    # LXC-ANDROID: restore flattened /apex hidden by init'"'"'s tmpfs"
+            print "    mount none " stash " /apex bind rec"
+        }
+        # Start lxc-android-apexfix from the existing post-fs-data block; an
+        # appended `on post-fs-data` section was seen not to fire.
+        /^on post-fs-data$/ {
+            print "    write /dev/kmsg LXC-ANDROID-apexfix"
+            print "    start lxc-android-apexfix"
+        }
+        # Generate the linker config at early-init. Stock runs the full
+        # perform_apex_config only in post-fs-data and relies on first-stage apexd.
+        # Without a config keystore2 cannot link (libandroidicu.so lives in
+        # com.android.i18n), vold retries forever in late-fs, and init never reaches
+        # post-fs-data to generate it: a deadlock.
+        /^on early-init$/ {
+            print "    exec - root root -- /apex/com.android.runtime/bin/linkerconfig --target /linkerconfig"
+        }
+        # perform_apex_config, both forms, mounts a fresh tmpfs over /apex: rebind
+        # and regenerate the linker config right after each.
+        /^[[:space:]]*perform_apex_config --bootstrap[[:space:]]*$/ {
+            print "    # LXC-ANDROID: restore flattened /apex hidden by init'"'"'s tmpfs"
+            print "    mount none " stash " /apex bind rec"
+            print "    exec - root root -- /apex/com.android.runtime/bin/linkerconfig --target /linkerconfig"
+        }
+        /^[[:space:]]*perform_apex_config[[:space:]]*$/ {
+            print "    # LXC-ANDROID: restore flattened /apex hidden by init'"'"'s tmpfs"
+            print "    mount none " stash " /apex bind rec"
+            print "    exec - root root -- /apex/com.android.runtime/bin/linkerconfig --target /linkerconfig"
+        }
+        # init switches mount namespace mid-boot, discarding the `on <stage>`
+        # rebinds made in the bootstrap namespace. A service is forked into the
+        # current namespace, so its bind survives. toybox runs through
+        # /system/bin/bootstrap/linker because /apex is empty at that point.
+        # No "restore flattened" marker here: the guard below expects exactly 7.
+        END {
+            print ""
+            print "service lxc-android-apexfix /system/bin/bootstrap/linker /system/bin/toybox mount -o bind " stash " /apex"
+            print "    class core"
+            print "    user root"
+            print "    group root"
+            print "    oneshot"
+            # init rejects the bootstrap linker label for a service exec. That is an
+            # init-side check, so permissive does not help; seclabel bypasses it.
+            print "    seclabel u:r:su:s0"
+            print ""
+            print "on post-fs-data"
+            print "    write /dev/kmsg LXC-ANDROID-apexfix"
+            print "    start lxc-android-apexfix"
+        }' "$INIT_RC" > "$_irc"
+    if [ "$(grep -c 'LXC-ANDROID: restore flattened' "$_irc")" = 7 ]; then
+        mount --bind "$_irc" "$INIT_RC" \
+            && echo "lxc-android: init.rc patched to rebind /apex from $APEX_STASH"
+    else
+        echo "lxc-android: WARNING init.rc apex rebind injection failed, not binding" >&2
+    fi
+fi
 
 # Launch second-stage init directly (env -i + PATH + INIT_STARTED_AT), as UBPorts
 # does. A bare `/init` runs FirstStageMain inside the container -- wrong here (the
