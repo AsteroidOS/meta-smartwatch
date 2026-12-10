@@ -41,6 +41,9 @@ SRC_URI = "\
   file://0010-display-sde-connector-show-the-always-on-face-on-sol.patch \
   file://0011-touch-nt383x0-report-tap-to-wake-as-a-power-key-on-sol.patch \
   file://0012-display-sde-connector-advertise-the-normal-brightness-range-on-sol.patch \
+  file://0013-nanohub-drop-packets-when-the-channel-is-closed.patch \
+  file://0014-nanohub-update-channels-that-drop-packets-on-close.patch \
+  file://0015-nanohub-per-channel-receive-quota-and-io_stats.patch \
   file://mcu_display-Kbuild \
   file://sol_vidc_stub.c \
   file://sol-vidc-stub-Kbuild \
@@ -61,7 +64,12 @@ SRCREV_nvttouch = "e70ddd02dcc8ef99af37c6bc8742014fb7bbb2d9"
 SRCREV_socmsm = "4f6333d68d301b7eeaaec45d179cbc79b325beff"
 SRCREV_bms = "37a180d01e9d6f492f131959a43d576369c2fa5c"
 # nanohub (sensor-hub MCU driver). Its CONFIG_NANOHUB_* gates are in no
-# Kconfig; see modroot() and KMOD_MAKE.
+# Kconfig; see modroot() and KMOD_MAKE. One pool of receive buffers feeds
+# every MCU channel and a buffer returns only when its reader drains it, so a
+# channel nobody reads strands the pool and the sensors die. 0013 and 0014 are
+# Google's (android-msm-sw5100-5.15-android15-qpr2): the channels nothing
+# here opens drop their packets. 0015 bounds what one open but stalled
+# channel may hold.
 SRCREV_nanohub = "3b5b064165681466aaab51984e88cc58bc3ed14d"
 # mcu_mic_codec: the ASoC codec on nanohub's audio channel.
 SRCREV_mcumic = "cf0ae0b466edeb0ff42185b701a9dfcabf054f30"
