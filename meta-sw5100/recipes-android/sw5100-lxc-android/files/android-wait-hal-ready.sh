@@ -1,5 +1,5 @@
 #!/bin/sh
-# Drop /run/aurora-hal-ready once the Android container's HALs are actually
+# Drop /run/android-hal-ready once the Android container's HALs are actually
 # binder-ready, so HAL clients (the launcher's libhybris compositor via the
 # launcher precondition, and bluebinder) don't race HAL registration.
 #
@@ -15,7 +15,7 @@
 # This barrier also restores the settle time the old design got for free by
 # starting the compositor late: we hold the UI until the HALs are up (or a
 # deadline), instead of letting it race a half-initialised container.
-FLAG=/run/aurora-hal-ready
+FLAG=/run/android-hal-ready
 DEADLINE=$(( $(date +%s) + 35 ))   # hard wall-clock cap; never block the UI forever
 
 hal_ready() {
@@ -31,13 +31,13 @@ hal_ready() {
 
 while [ "$(date +%s)" -lt "$DEADLINE" ]; do
     if hal_ready; then
-        echo "aurora-hal-ready: composer + bluetooth HALs registered"
+        echo "android-hal-ready: composer + bluetooth HALs registered"
         : > "$FLAG"
         exit 0
     fi
     sleep 1
 done
 
-echo "aurora-hal-ready: deadline reached before HALs registered; releasing UI anyway" >&2
+echo "android-hal-ready: deadline reached before HALs registered; releasing UI anyway" >&2
 : > "$FLAG"
 exit 0

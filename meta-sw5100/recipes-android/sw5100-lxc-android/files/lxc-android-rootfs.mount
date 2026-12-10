@@ -1,8 +1,8 @@
 [Unit]
-Description=Aurora Halium-13 container rootfs (loop-mount android-rootfs.img)
+Description=Halium-13 container rootfs (loop-mount android-rootfs.img)
 DefaultDependencies=no
 After=aurora-vendor-mount.service
-Before=aurora-lxc-android.service local-fs.target
+Before=lxc-android.service local-fs.target
 RequiresMountsFor=/var/lib/lxc/android
 
 [Mount]

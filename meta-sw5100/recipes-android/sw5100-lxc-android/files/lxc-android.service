@@ -11,7 +11,7 @@ ConditionPathExists=/var/lib/lxc/android/config
 
 [Service]
 Type=simple
-ExecStart=/usr/libexec/aurora-lxc-android-start.sh
+ExecStart=/usr/libexec/sw5100-lxc-android-start
 ExecStop=/usr/bin/lxc-stop -n android -k
 Restart=on-failure
 RestartSec=10
