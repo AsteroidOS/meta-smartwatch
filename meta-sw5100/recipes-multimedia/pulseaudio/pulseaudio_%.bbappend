@@ -6,3 +6,12 @@
 # audiosystem-passthrough helper that the A12+ binderized audio HAL needs.
 RDEPENDS:pulseaudio-server:remove:sw5100 = "pulseaudio-modules-droid-jb2q"
 RDEPENDS:pulseaudio-server:append:sw5100 = " pulseaudio-modules-droid pulseaudio-modules-droid-hidl audiosystem-passthrough"
+
+FILESEXTRAPATHS:prepend:sw5100 := "${THISDIR}/files:"
+SRC_URI:append:sw5100 = " file://android-hal-ready.conf"
+
+do_install:append:sw5100() {
+    install -d ${D}${systemd_user_unitdir}/pulseaudio.service.d
+    install -m 0644 ${UNPACKDIR}/android-hal-ready.conf \
+        ${D}${systemd_user_unitdir}/pulseaudio.service.d/50-android-hal-ready.conf
+}

@@ -24,7 +24,8 @@ SRC_URI = "https://dl.dropboxusercontent.com/scl/fi/insvp7s5wp516iv56a4vx/aurora
            file://lxc-android-rootfs.mount \
            file://sw5100-lxc-android-start.sh \
            file://android-hal-ready.service \
-           file://android-wait-hal-ready.sh \
+           file://android-hal-ready-check.sh \
+           file://android-hal-ready-wait \
            file://no-kmsg.conf \
            file://bluebinder-sw5100.conf \
            file://defaults/mask-rc.list \
@@ -41,7 +42,7 @@ S = "${UNPACKDIR}"
 #                                  "hidl:<lshal name>" entries
 SW5100_ANDROID_BIND_PARTITIONS ?= "vendor vendor_dlkm"
 SW5100_ANDROID_DATA_SIZE ?= "512M"
-SW5100_ANDROID_READY_HALS ?= "hidl:IComposer/default hidl:IBluetoothHci/default"
+SW5100_ANDROID_READY_HALS ?= "hidl:IComposer/default hidl:IBluetoothHci/default hidl:IDevicesFactory/default"
 
 # Device data lives in /usr/share/sw5100-lxc-android/ (formats: see
 # sw5100-lxc-android-start.sh). A device adds its mask-rc.list,
@@ -159,11 +160,13 @@ do_install() {
     install -m 0755 ${UNPACKDIR}/sw5100-lxc-android-start.sh \
         ${D}${libexecdir}/sw5100-lxc-android-start
 
-    # HAL-readiness barrier: waits (via lshal) until the container's composer +
-    # bluetooth HALs are actually registered, then drops /run/android-hal-ready
-    # so HAL clients don't race HAL registration. See android-wait-hal-ready.sh.
-    install -m 0755 ${UNPACKDIR}/android-wait-hal-ready.sh \
-        ${D}${libexecdir}/android-wait-hal-ready
+    # HAL-readiness barrier: waits (via lshal) until the HALs in
+    # SW5100_ANDROID_READY_HALS are actually registered, then drops /run/android-hal-ready
+    # so HAL clients don't race HAL registration. See android-hal-ready-check.sh.
+    install -m 0755 ${UNPACKDIR}/android-hal-ready-check.sh \
+        ${D}${libexecdir}/android-hal-ready-check
+    install -m 0755 ${UNPACKDIR}/android-hal-ready-wait \
+        ${D}${libexecdir}/android-hal-ready-wait
 
     install -d ${D}${systemd_unitdir}/system
     install -m 0644 ${UNPACKDIR}/lxc-android.service \
@@ -219,7 +222,8 @@ SYSTEMD_SERVICE:${PN} = "lxc-android.service var-lib-lxc-android-rootfs.mount an
 SYSTEMD_AUTO_ENABLE:${PN} = "enable"
 FILES:${PN} = "${localstatedir}/lib/lxc/android \
                ${libexecdir}/sw5100-lxc-android-start \
-               ${libexecdir}/android-wait-hal-ready \
+               ${libexecdir}/android-hal-ready-check \
+               ${libexecdir}/android-hal-ready-wait \
                ${systemd_unitdir}/system/lxc-android.service \
                ${systemd_unitdir}/system/var-lib-lxc-android-rootfs.mount \
                ${systemd_unitdir}/system/android-hal-ready.service \
