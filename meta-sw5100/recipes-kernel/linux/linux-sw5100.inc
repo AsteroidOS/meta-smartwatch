@@ -22,6 +22,12 @@ SW5100_KERNEL_PATCHES_LATE = "\
     file://pm-runtime-set-status-atomic.patch \
 "
 
+# Kernel config fragments, merged in this order after monaco_GKI.config.
+# The device recipe ships SW5100_KERNEL_DEVICE_FRAGMENT in its SRC_URI.
+SW5100_KERNEL_FRAGMENTS ?= "sw5100-common.fragment"
+SW5100_KERNEL_DEVICE_FRAGMENT ?= "sw5100.fragment"
+SRC_URI:append = " file://sw5100-common.fragment"
+
 S = "${UNPACKDIR}/${BP}"
 # Out-of-tree build (B != S). Qualcomm's vendor kernel relies on it:
 # scripts/Makefile.lib only adds `-I $(srctree)/$(src)` when
@@ -35,7 +41,7 @@ KERNEL_IMAGETYPE = "Image"
 
 # Build the REAL sw5100_gki_defconfig (build.config.sw5100):
 #   gki_defconfig  +  arch/arm64/configs/vendor/monaco_GKI.config
-#                   +  google-modules/soc/msm/sw5100.fragment
+#                   +  SW5100_KERNEL_FRAGMENTS + SW5100_KERNEL_DEVICE_FRAGMENT
 # via the kernel's own merge_config.sh. A bare GKI defconfig leaves all SoC
 # drivers off and yields none of the foundational vendor modules
 # (pinctrl/clk/sdhci/smem/...); monaco_GKI.config flips those to =m so `make
@@ -44,10 +50,14 @@ KERNEL_IMAGETYPE = "Image"
 # wire native libelf/pahole for resolve_btfids; BTF is BPF-CO-RE/debug,
 # boot-irrelevant).
 do_configure:prepend() {
+    frags=""
+    for f in ${SW5100_KERNEL_FRAGMENTS} ${SW5100_KERNEL_DEVICE_FRAGMENT}; do
+        frags="$frags ${UNPACKDIR}/$f"
+    done
     sh ${S}/scripts/kconfig/merge_config.sh -m -r -O ${WORKDIR} \
         ${S}/arch/arm64/configs/gki_defconfig \
         ${S}/arch/arm64/configs/vendor/monaco_GKI.config \
-        ${UNPACKDIR}/sw5100.fragment
+        $frags
     mv ${WORKDIR}/.config ${WORKDIR}/defconfig
     echo "# CONFIG_DEBUG_INFO_BTF is not set" >> ${WORKDIR}/defconfig
     echo "# CONFIG_DEBUG_INFO_BTF_MODULES is not set" >> ${WORKDIR}/defconfig

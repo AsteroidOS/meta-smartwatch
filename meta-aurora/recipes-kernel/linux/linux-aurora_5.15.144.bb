@@ -6,7 +6,8 @@ COMPATIBLE_MACHINE = "aurora"
 
 # Pixel Watch 2 (aurora) kernel: the UBPorts/Halium kernel-for-google-eos tree,
 # built from source in Yocto. linux-sw5100.inc generates the .config
-# (merge_config of gki_defconfig + monaco_GKI.config + sw5100.fragment).
+# (merge_config of gki_defconfig + monaco_GKI.config + sw5100-common.fragment
+# + sw5100.fragment).
 SRC_URI = "git://gitlab.com/ubports/porting/community-ports/android13/google-eos/kernel-for-google-eos.git;branch=halium-13.0;protocol=https \
            file://sw5100.fragment \
            ${SW5100_KERNEL_PATCHES} \
