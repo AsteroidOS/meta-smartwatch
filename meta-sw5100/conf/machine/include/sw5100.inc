@@ -42,8 +42,8 @@ IMAGE_INSTALL += "bt-adv-rearm"
 # inactive. wireless-regdb-static ships the upstream database without CRDA.
 IMAGE_INSTALL += "wireless-regdb-static"
 
-# The Android container runs under LXC.
-IMAGE_INSTALL += "lxc"
+# Halium-13 LXC container.
+IMAGE_INSTALL += "lxc sw5100-lxc-android"
 
 # Keeps eMMC partition probing off the boot path.
 IMAGE_INSTALL += "sw5100-partitions"

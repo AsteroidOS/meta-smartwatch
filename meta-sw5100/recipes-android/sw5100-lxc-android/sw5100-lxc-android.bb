@@ -1,4 +1,4 @@
-SUMMARY = "Aurora: Halium-13 LXC container (bundle + runner)"
+SUMMARY = "Halium-13 LXC Android container (bundle + runner)"
 DESCRIPTION = "Ships /var/lib/lxc/android/ -- the LXC config + Halium-13 \
 android rootfs.img + container hooks -- and the systemd glue that starts \
 the container at boot. Inside the container, Google's stock Android-13 \
@@ -8,7 +8,7 @@ libhybris bridges to Qt/lipstick on the host."
 LICENSE = "GPL-3.0-only"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-3.0-only;md5=c79ff39f19dfec6d293b95dea7b07891"
 
-COMPATIBLE_MACHINE = "aurora"
+COMPATIBLE_MACHINE = "sw5100"
 PACKAGE_ARCH = "${MACHINE_ARCH}"
 INHIBIT_PACKAGE_STRIP = "1"
 INSANE_SKIP:${PN} = "already-stripped arch ldflags dev-so file-rdeps"
@@ -20,17 +20,20 @@ inherit systemd
 # Extracted from /var/lib/lxc/android/ on a running UBPorts install.
 SRC_URI = "https://dl.dropboxusercontent.com/scl/fi/insvp7s5wp516iv56a4vx/aurora-lxc-android.tar.gz?rlkey=xp4m8ayfwyn12nqae87o3sm3t&dl=1;downloadfilename=aurora-lxc-android-bundle.tar.gz \
            file://mount-binder.sh \
-           file://aurora-lxc-android.service \
-           file://aurora-lxc-android-rootfs.mount \
-           file://aurora-lxc-android-start.sh \
-           file://aurora-android-hal-ready.service \
-           file://aurora-wait-hal-ready.sh \
-           file://aurora-no-kmsg.conf \
-           file://bluebinder-aurora.conf"
+           file://lxc-android.service \
+           file://lxc-android-rootfs.mount \
+           file://sw5100-lxc-android-start.sh \
+           file://android-hal-ready.service \
+           file://android-wait-hal-ready.sh \
+           file://no-kmsg.conf \
+           file://bluebinder-sw5100.conf"
 SRC_URI[md5sum] = "145a40e6e863afa6a00be6ad0fa28ea4"
 S = "${UNPACKDIR}"
 
-RDEPENDS:${PN} = "lxc aurora-vendor-mount util-linux-nsenter"
+RDEPENDS:${PN} = "lxc util-linux-nsenter"
+
+RREPLACES:${PN} = "aurora-lxc-android"
+RCONFLICTS:${PN} = "aurora-lxc-android"
 
 do_install() {
     install -d ${D}${localstatedir}/lib/lxc/android \
@@ -100,7 +103,7 @@ do_install() {
     # Off-mode-charging boots carry androidboot.mode=charger in the bootconfig
     # and Android init would skip late-init (no HALs). The start script writes
     # a copy with the mode forced to normal; show that one to the container.
-    echo 'lxc.mount.entry = /run/aurora-bootconfig proc/bootconfig none bind,ro,optional 0 0' \
+    echo 'lxc.mount.entry = /run/lxc-android-bootconfig proc/bootconfig none bind,ro,optional 0 0' \
         >> ${D}${localstatedir}/lib/lxc/android/config
 
     # Optional pre-start.d/ and overrides/ from the bundle.
@@ -114,48 +117,48 @@ do_install() {
 
     # systemd unit + start script
     install -d ${D}${libexecdir}
-    install -m 0755 ${UNPACKDIR}/aurora-lxc-android-start.sh \
-        ${D}${libexecdir}/aurora-lxc-android-start.sh
+    install -m 0755 ${UNPACKDIR}/sw5100-lxc-android-start.sh \
+        ${D}${libexecdir}/sw5100-lxc-android-start
 
     # HAL-readiness barrier: waits (via lshal) until the container's composer +
-    # bluetooth HALs are actually registered, then drops /run/aurora-hal-ready
-    # so HAL clients don't race HAL registration. See aurora-wait-hal-ready.sh.
-    install -m 0755 ${UNPACKDIR}/aurora-wait-hal-ready.sh \
-        ${D}${libexecdir}/aurora-wait-hal-ready.sh
+    # bluetooth HALs are actually registered, then drops /run/android-hal-ready
+    # so HAL clients don't race HAL registration. See android-wait-hal-ready.sh.
+    install -m 0755 ${UNPACKDIR}/android-wait-hal-ready.sh \
+        ${D}${libexecdir}/android-wait-hal-ready
 
     install -d ${D}${systemd_unitdir}/system
-    install -m 0644 ${UNPACKDIR}/aurora-lxc-android.service \
-        ${D}${systemd_unitdir}/system/aurora-lxc-android.service
-    install -m 0644 ${UNPACKDIR}/aurora-lxc-android-rootfs.mount \
+    install -m 0644 ${UNPACKDIR}/lxc-android.service \
+        ${D}${systemd_unitdir}/system/lxc-android.service
+    install -m 0644 ${UNPACKDIR}/lxc-android-rootfs.mount \
         ${D}${systemd_unitdir}/system/var-lib-lxc-android-rootfs.mount
-    install -m 0644 ${UNPACKDIR}/aurora-android-hal-ready.service \
-        ${D}${systemd_unitdir}/system/aurora-android-hal-ready.service
+    install -m 0644 ${UNPACKDIR}/android-hal-ready.service \
+        ${D}${systemd_unitdir}/system/android-hal-ready.service
 
-    # bluebinder ordering drop-in: see the comment in bluebinder-aurora.conf.
+    # bluebinder ordering drop-in: see the comment in bluebinder-sw5100.conf.
     install -d ${D}${systemd_unitdir}/system/bluebinder.service.d
-    install -m 0644 ${UNPACKDIR}/bluebinder-aurora.conf \
-        ${D}${systemd_unitdir}/system/bluebinder.service.d/bluebinder-aurora.conf
+    install -m 0644 ${UNPACKDIR}/bluebinder-sw5100.conf \
+        ${D}${systemd_unitdir}/system/bluebinder.service.d/50-sw5100.conf
 
     # journald drop-in: keep journald from ingesting kmsg. Vendor kernel
     # drivers (eg: sw5100_bms) storm kmsg when no Android daemon is feeding
     # them, which floods journald and stalls systemd.
     install -d ${D}${sysconfdir}/systemd/journald.conf.d
-    install -m 0644 ${UNPACKDIR}/aurora-no-kmsg.conf \
-        ${D}${sysconfdir}/systemd/journald.conf.d/aurora-no-kmsg.conf
+    install -m 0644 ${UNPACKDIR}/no-kmsg.conf \
+        ${D}${sysconfdir}/systemd/journald.conf.d/50-no-kmsg.conf
 }
 
 # Skip QA on shipped Android files.
 do_package_qa() {
 }
 
-SYSTEMD_SERVICE:${PN} = "aurora-lxc-android.service var-lib-lxc-android-rootfs.mount aurora-android-hal-ready.service"
+SYSTEMD_SERVICE:${PN} = "lxc-android.service var-lib-lxc-android-rootfs.mount android-hal-ready.service"
 SYSTEMD_AUTO_ENABLE:${PN} = "enable"
 FILES:${PN} = "${localstatedir}/lib/lxc/android \
-               ${libexecdir}/aurora-lxc-android-start.sh \
-               ${libexecdir}/aurora-wait-hal-ready.sh \
-               ${systemd_unitdir}/system/aurora-lxc-android.service \
+               ${libexecdir}/sw5100-lxc-android-start \
+               ${libexecdir}/android-wait-hal-ready \
+               ${systemd_unitdir}/system/lxc-android.service \
                ${systemd_unitdir}/system/var-lib-lxc-android-rootfs.mount \
-               ${systemd_unitdir}/system/aurora-android-hal-ready.service \
-               ${systemd_unitdir}/system/bluebinder.service.d/bluebinder-aurora.conf \
-               ${sysconfdir}/systemd/journald.conf.d/aurora-no-kmsg.conf"
+               ${systemd_unitdir}/system/android-hal-ready.service \
+               ${systemd_unitdir}/system/bluebinder.service.d/50-sw5100.conf \
+               ${sysconfdir}/systemd/journald.conf.d/50-no-kmsg.conf"
 EXCLUDE_FROM_SHLIBS = "1"

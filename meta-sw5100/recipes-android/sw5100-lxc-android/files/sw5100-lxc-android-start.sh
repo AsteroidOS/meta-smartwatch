@@ -2,13 +2,13 @@
 # Set up the host-side mounts for the Halium-13 Android LXC container, then launch
 # it. Mirrors UBPorts's start-android-container on the same hardware.
 
-# Redirect stdout+stderr to /var/log/aurora-lxc-android.log on the loop
+# Redirect stdout+stderr to /var/log/lxc-android.log on the loop
 # rootfs ext4 -- journald silently drops this service's output for reasons
 # we haven't pinned down, and a file in the rootfs's persistent ext4 gives
 # a guaranteed channel pullable from the ramdisk via /loop/...
-exec >/var/log/aurora-lxc-android.log 2>&1
+exec >/var/log/lxc-android.log 2>&1
 
-echo "aurora-lxc-android: =================== boot start ==================="
+echo "lxc-android: =================== boot start ==================="
 date 2>&1 || true
 
 set -e
@@ -19,7 +19,7 @@ ROOTFS=/var/lib/lxc/android/rootfs
 # the container mount tree makes Android-13 init SIGSEGV in early second stage.
 # init tolerates the ro root (its "Read-only file system" warnings are non-fatal).
 if ! mountpoint -q $ROOTFS; then
-    echo "aurora-lxc-android: $ROOTFS not mounted, aborting" >&2
+    echo "lxc-android: $ROOTFS not mounted, aborting" >&2
     exit 1
 fi
 
@@ -33,7 +33,7 @@ fi
 # declaration used by mcu_mgmtd; aurora-stats-service provides the reporting
 # sink in this otherwise framework-less container.
 STATS_MANIFEST="$ROOTFS/system/etc/vintf/manifest/android.frameworks.stats@1.0-service.xml"
-STATS_MANIFEST_RUNTIME=/run/aurora-android-frameworks-stats.xml
+STATS_MANIFEST_RUNTIME=/run/lxc-android-android-frameworks-stats.xml
 while mountpoint -q "$STATS_MANIFEST"; do
     umount "$STATS_MANIFEST"
 done
@@ -53,7 +53,7 @@ if [ -f "$STATS_MANIFEST" ]; then
         ' "$STATS_MANIFEST" > "$STATS_MANIFEST_RUNTIME"
     fi
     mount --bind "$STATS_MANIFEST_RUNTIME" "$STATS_MANIFEST"
-    echo "aurora-lxc-android: declared the AIDL IStats service"
+    echo "lxc-android: declared the AIDL IStats service"
 fi
 
 # Wipe the host-shared property area before each start: /dev/__properties__ is
@@ -77,9 +77,9 @@ done
 mkdir -p /dev/binderfs
 if ! mountpoint -q /dev/binderfs; then
     if mount -t binder binder /dev/binderfs 2>/dev/null; then
-        echo "aurora-lxc-android: mounted binderfs"
+        echo "lxc-android: mounted binderfs"
     else
-        echo "aurora-lxc-android: binderfs mount failed" >&2
+        echo "lxc-android: binderfs mount failed" >&2
     fi
 fi
 
@@ -110,7 +110,7 @@ done
 # and the launcher loops on `prepare: validate failed`. Bind-mount a
 # modified build.prop on top of the read-only stock one before container
 # init parses it.
-VBP_OVERLAY=/run/aurora-vendor-build.prop
+VBP_OVERLAY=/run/lxc-android-vendor-build.prop
 if [ -f /android/vendor/build.prop ]; then
     sed -e 's/^vendor\.gralloc\.disable_ubwc=0/vendor.gralloc.disable_ubwc=1/' \
         /android/vendor/build.prop > "$VBP_OVERLAY"
@@ -118,7 +118,7 @@ if [ -f /android/vendor/build.prop ]; then
     grep -q '^vendor\.gralloc\.disable_ubwc=' "$VBP_OVERLAY" \
         || echo 'vendor.gralloc.disable_ubwc=1' >> "$VBP_OVERLAY"
     chmod 0644 "$VBP_OVERLAY"
-    echo "aurora-lxc-android: prepared vendor/build.prop overlay (disable_ubwc=1)"
+    echo "lxc-android: prepared vendor/build.prop overlay (disable_ubwc=1)"
 fi
 
 # A power-on caused by the charger (the puck after a battery death, or
@@ -130,13 +130,13 @@ fi
 # charging UI to show, so always boot normally. Hand the container a copy
 # of /proc/bootconfig with the mode forced to normal (bind-mounted over
 # proc/bootconfig by the LXC config).
-BOOTCONFIG_OVERLAY=/run/aurora-bootconfig
+BOOTCONFIG_OVERLAY=/run/lxc-android-bootconfig
 if [ -f /proc/bootconfig ]; then
     sed -e 's/^androidboot\.mode = "charger"$/androidboot.mode = "normal"/' \
         /proc/bootconfig > "$BOOTCONFIG_OVERLAY"
     chmod 0644 "$BOOTCONFIG_OVERLAY"
     if grep -q '^androidboot\.mode = "charger"$' /proc/bootconfig; then
-        echo "aurora-lxc-android: charger-mode boot, forcing androidboot.mode=normal"
+        echo "lxc-android: charger-mode boot, forcing androidboot.mode=normal"
     fi
 fi
 
@@ -151,12 +151,12 @@ for src in /android/vendor /android/vendor_dlkm; do
     fi
     mount --bind "$src" "$dst"
     mount -o remount,ro,bind "$dst"
-    echo "aurora-lxc-android: bound $src -> $dst"
+    echo "lxc-android: bound $src -> $dst"
     # After /android/vendor is bound RO into the container, layer our
     # disable_ubwc=1 build.prop on top of the stock one inside the container.
     if [ "$name" = "vendor" ] && [ -f "$VBP_OVERLAY" ] && [ -f "$dst/build.prop" ]; then
         mount --bind "$VBP_OVERLAY" "$dst/build.prop"
-        echo "aurora-lxc-android: overlaid vendor/build.prop (disable_ubwc=1)"
+        echo "lxc-android: overlaid vendor/build.prop (disable_ubwc=1)"
     fi
 done
 
@@ -176,12 +176,12 @@ overlay_insmod_cfg() {
     shift
     [ -f "$_cfg" ] || return 0
     mountpoint -q "$_cfg" && return 0
-    _ovl="/run/aurora-$(basename "$_cfg")"
+    _ovl="/run/lxc-android-$(basename "$_cfg")"
     : > "$_ovl"
     for _p in "$@"; do echo "setprop|$_p" >> "$_ovl"; done
     chmod 0644 "$_ovl"
     mount --bind "$_ovl" "$_cfg" && \
-        echo "aurora-lxc-android: setprop-only overlay for $(basename "$_cfg") (skip failing module loads)"
+        echo "lxc-android: setprop-only overlay for $(basename "$_cfg") (skip failing module loads)"
 }
 overlay_insmod_cfg init.insmod.sw5100.cfg vendor.common.modules.ready
 overlay_insmod_cfg init.insmod.aurora.cfg \
@@ -203,7 +203,7 @@ overlay_insmod_cfg init.insmod.aurora.cfg \
 # Bind-mount an empty file over each so Android init parses nothing for them.
 VENDOR_INIT="$ROOTFS/vendor/etc/init"
 if [ -d "$VENDOR_INIT" ]; then
-    echo "aurora-lxc-android: vendor .rc files containing USB tokens (and their lines):"
+    echo "lxc-android: vendor .rc files containing USB tokens (and their lines):"
     for rc in "$VENDOR_INIT"/*.rc; do
         [ -f "$rc" ] || continue
         if grep -qiE 'usb|gadget|configfs|sys\.usb\.config' "$rc" 2>/dev/null; then
@@ -218,10 +218,10 @@ if [ -d "$VENDOR_INIT" ]; then
     for rc in "$VENDOR_INIT"/*usb*.rc "$VENDOR_INIT"/*gadget*.rc "$VENDOR_INIT"/*configfs*.rc; do
         [ -f "$rc" ] || continue
         mountpoint -q "$rc" && continue
-        empty="/run/aurora-mask-$(basename "$rc")"
+        empty="/run/lxc-android-mask-$(basename "$rc")"
         : > "$empty"
         if mount --bind "$empty" "$rc"; then
-            echo "aurora-lxc-android: masked vendor USB init: $(basename "$rc")"
+            echo "lxc-android: masked vendor USB init: $(basename "$rc")"
         fi
     done
 fi
@@ -236,9 +236,9 @@ fi
 # here; mask the .rc like the USB ones above.
 PIXELSTATS_RC="$VENDOR_INIT/pixelstats-vendor.rc"
 if [ -f "$PIXELSTATS_RC" ] && ! mountpoint -q "$PIXELSTATS_RC"; then
-    : > /run/aurora-mask-pixelstats-vendor.rc
-    if mount --bind /run/aurora-mask-pixelstats-vendor.rc "$PIXELSTATS_RC"; then
-        echo "aurora-lxc-android: masked pixelstats-vendor.rc"
+    : > /run/lxc-android-mask-pixelstats-vendor.rc
+    if mount --bind /run/lxc-android-mask-pixelstats-vendor.rc "$PIXELSTATS_RC"; then
+        echo "lxc-android: masked pixelstats-vendor.rc"
     fi
 fi
 
@@ -256,15 +256,15 @@ fi
 #    and AsteroidOS has no consumer for Pixel energy telemetry.
 TIME_DAEMON_RC="$VENDOR_INIT/init.time_daemon.rc"
 if [ -f "$TIME_DAEMON_RC" ] && ! mountpoint -q "$TIME_DAEMON_RC"; then
-    : > /run/aurora-mask-init.time_daemon.rc
-    if mount --bind /run/aurora-mask-init.time_daemon.rc "$TIME_DAEMON_RC"; then
-        echo "aurora-lxc-android: masked init.time_daemon.rc"
+    : > /run/lxc-android-mask-init.time_daemon.rc
+    if mount --bind /run/lxc-android-mask-init.time_daemon.rc "$TIME_DAEMON_RC"; then
+        echo "lxc-android: masked init.time_daemon.rc"
     fi
 fi
 
 INIT_QCOM_RC="$VENDOR_INIT/hw/init.qcom.rc"
 if [ -f "$INIT_QCOM_RC" ] && ! mountpoint -q "$INIT_QCOM_RC"; then
-    INIT_QCOM_RC_OVERLAY=/run/aurora-init.qcom.rc
+    INIT_QCOM_RC_OVERLAY=/run/lxc-android-init.qcom.rc
     awk '
         $1 == "service" && $2 == "time_daemon" { skip = 1; next }
         skip && /^[ \t]/ { next }
@@ -273,16 +273,16 @@ if [ -f "$INIT_QCOM_RC" ] && ! mountpoint -q "$INIT_QCOM_RC"; then
     ' "$INIT_QCOM_RC" > "$INIT_QCOM_RC_OVERLAY"
     chmod 0644 "$INIT_QCOM_RC_OVERLAY"
     if mount --bind "$INIT_QCOM_RC_OVERLAY" "$INIT_QCOM_RC"; then
-        echo "aurora-lxc-android: removed time_daemon from init.qcom.rc"
+        echo "lxc-android: removed time_daemon from init.qcom.rc"
     fi
 fi
 
 POWER_STATS_RC="$VENDOR_INIT/android.hardware.power.stats-service.pixel.rc"
 if [ -f "$POWER_STATS_RC" ] && ! mountpoint -q "$POWER_STATS_RC"; then
-    : > /run/aurora-mask-android.hardware.power.stats-service.pixel.rc
-    if mount --bind /run/aurora-mask-android.hardware.power.stats-service.pixel.rc \
+    : > /run/lxc-android-mask-android.hardware.power.stats-service.pixel.rc
+    if mount --bind /run/lxc-android-mask-android.hardware.power.stats-service.pixel.rc \
             "$POWER_STATS_RC"; then
-        echo "aurora-lxc-android: masked Pixel power-stats service"
+        echo "lxc-android: masked Pixel power-stats service"
     fi
 fi
 
@@ -356,15 +356,15 @@ vendor/etc/init/powerstateutility.rc
 vendor/etc/init/vendor.qti.hardware.healthservices@1.0-service.rc
 vendor/etc/init/vendor.sensors.sscrpcd.rc
 "
-: > /run/aurora-mask-empty.rc
+: > /run/lxc-android-mask-empty.rc
 _n=0
 for _rc in $NOCONSUMER_RCS; do
     _f="$ROOTFS/$_rc"
     [ -f "$_f" ] || continue
     mountpoint -q "$_f" && continue
-    mount --bind /run/aurora-mask-empty.rc "$_f" && _n=$((_n + 1))
+    mount --bind /run/lxc-android-mask-empty.rc "$_f" && _n=$((_n + 1))
 done
-echo "aurora-lxc-android: masked $_n no-consumer Android services"
+echo "lxc-android: masked $_n no-consumer Android services"
 
 # Drop the CDSP and CVP remoteproc boot writes from init.qti.kernel.rc's
 # early-boot action. The Compute-DSP (camera ML / NN / FastRPC compute offload)
@@ -378,12 +378,12 @@ echo "aurora-lxc-android: masked $_n no-consumer Android services"
 # the two offending lines (same idiom as the build.prop / USB-rc masks above).
 QTI_KERNEL_RC="$VENDOR_INIT/hw/init.qti.kernel.rc"
 if [ -f "$QTI_KERNEL_RC" ] && ! mountpoint -q "$QTI_KERNEL_RC"; then
-    QTI_KERNEL_RC_OVERLAY=/run/aurora-init.qti.kernel.rc
+    QTI_KERNEL_RC_OVERLAY=/run/lxc-android-init.qti.kernel.rc
     sed -e '/boot_cdsp\/boot/d' -e '/cvp\/cvp\/boot/d' \
         "$QTI_KERNEL_RC" > "$QTI_KERNEL_RC_OVERLAY"
     chmod 0644 "$QTI_KERNEL_RC_OVERLAY"
     if mount --bind "$QTI_KERNEL_RC_OVERLAY" "$QTI_KERNEL_RC"; then
-        echo "aurora-lxc-android: masked CDSP/CVP boot writes in init.qti.kernel.rc"
+        echo "lxc-android: masked CDSP/CVP boot writes in init.qti.kernel.rc"
     fi
 fi
 
@@ -394,18 +394,18 @@ fi
 # Run the engine standalone. Same overlay idiom as init.qti.kernel.rc above.
 IZAT_CONF="$ROOTFS/vendor/etc/izat.conf"
 if [ -f "$IZAT_CONF" ] && ! mountpoint -q "$IZAT_CONF"; then
-    IZAT_CONF_OVERLAY=/run/aurora-izat.conf
+    IZAT_CONF_OVERLAY=/run/lxc-android-izat.conf
     sed -e 's/^SAP=.*/SAP=DISABLED/' "$IZAT_CONF" > "$IZAT_CONF_OVERLAY"
     chmod 0644 "$IZAT_CONF_OVERLAY"
     if mount --bind "$IZAT_CONF_OVERLAY" "$IZAT_CONF"; then
-        echo "aurora-lxc-android: izat.conf overlay: SAP=DISABLED"
+        echo "lxc-android: izat.conf overlay: SAP=DISABLED"
     fi
 fi
 
 # Dump g1 state BEFORE container starts so we can compare against what
 # aurora-udc-bind sees later. init_gfs.service should have created g1 with
 # ffs.adb; this lets us know whether anything is touching it before LXC.
-echo "aurora-lxc-android: /config/usb_gadget state BEFORE container start:"
+echo "lxc-android: /config/usb_gadget state BEFORE container start:"
 for g in /config/usb_gadget/*; do
     [ -d "$g" ] || continue
     echo "  $g UDC=$(cat "$g/UDC" 2>/dev/null)"
@@ -435,11 +435,11 @@ done
 # libselinux_stubs.so ships at /system/lib/ in our UBPorts-derived
 # android-rootfs.img.
 stub_sm_rc() {
-    _tgt="$1"; _tmp="/run/aurora-$(basename "$1")"
-    [ -f "$_tgt" ] || { echo "aurora-lxc-android: $_tgt missing, skip stub"; return 0; }
+    _tgt="$1"; _tmp="/run/lxc-android-$(basename "$1")"
+    [ -f "$_tgt" ] || { echo "lxc-android: $_tgt missing, skip stub"; return 0; }
     mountpoint -q "$_tgt" && return 0
     cat > "$_tmp"
-    mount --bind "$_tmp" "$_tgt" && echo "aurora-lxc-android: stubbed $(basename "$_tgt")"
+    mount --bind "$_tmp" "$_tgt" && echo "lxc-android: stubbed $(basename "$_tgt")"
 }
 
 stub_sm_rc "$ROOTFS/vendor/etc/init/vndservicemanager.rc" <<'RC'
@@ -510,7 +510,7 @@ RC
 if [ -b /dev/mapper/system_dlkm_b ] && [ -d $ROOTFS/system_dlkm ]; then
     if ! mountpoint -q $ROOTFS/system_dlkm; then
         mount -o ro /dev/mapper/system_dlkm_b $ROOTFS/system_dlkm 2>/dev/null && \
-            echo "aurora-lxc-android: mounted /system_dlkm"
+            echo "lxc-android: mounted /system_dlkm"
     fi
 fi
 
@@ -518,7 +518,7 @@ fi
 if [ -b /dev/mmcblk0p54 ] && [ -d $ROOTFS/metadata ]; then
     if ! mountpoint -q $ROOTFS/metadata; then
         mount -o noatime,nosuid,nodev,discard /dev/mmcblk0p54 $ROOTFS/metadata && \
-            echo "aurora-lxc-android: mounted /metadata"
+            echo "lxc-android: mounted /metadata"
     fi
 fi
 
@@ -527,7 +527,7 @@ if [ -b /dev/mmcblk0p44 ] && [ -d $ROOTFS/vendor/firmware_mnt ]; then
     if ! mountpoint -q $ROOTFS/vendor/firmware_mnt; then
         mount -t vfat -o ro,uid=1000,gid=1000,fmask=0337,dmask=0227 \
             /dev/mmcblk0p44 $ROOTFS/vendor/firmware_mnt 2>/dev/null && \
-            echo "aurora-lxc-android: mounted vendor firmware_mnt"
+            echo "lxc-android: mounted vendor firmware_mnt"
     fi
 fi
 
@@ -539,9 +539,9 @@ fi
 if [ -d "$ROOTFS/data" ] && ! mountpoint -q "$ROOTFS/data"; then
     if mount -t tmpfs -o rw,nosuid,nodev,mode=0771,size=512M android_data "$ROOTFS/data"; then
         chown 1000:1000 "$ROOTFS/data" 2>/dev/null
-        echo "aurora-lxc-android: mounted tmpfs /data (512M)"
+        echo "lxc-android: mounted tmpfs /data (512M)"
     else
-        echo "aurora-lxc-android: WARNING /data tmpfs mount failed -> init_user0 will fail" >&2
+        echo "lxc-android: WARNING /data tmpfs mount failed -> init_user0 will fail" >&2
     fi
 fi
 
@@ -552,7 +552,7 @@ if ! mountpoint -q $ROOTFS/mnt; then
 fi
 if mountpoint -q /persist && ! mountpoint -q $ROOTFS/mnt/vendor/persist; then
     mount --bind /persist $ROOTFS/mnt/vendor/persist
-    echo "aurora-lxc-android: bound /persist -> $ROOTFS/mnt/vendor/persist"
+    echo "lxc-android: bound /persist -> $ROOTFS/mnt/vendor/persist"
 fi
 
 # /apex: bind the flattened runtime/art/i18n apexes baked into the rootfs (apexd
@@ -573,7 +573,7 @@ for apex in com.android.runtime com.android.art com.android.i18n; do
             mkdir -p "$dst"
             mount --bind "$src" "$dst"
             mount -o remount,ro,bind "$dst"
-            echo "aurora-lxc-android: bound $apex (from $(basename "$src"))"
+            echo "lxc-android: bound $apex (from $(basename "$src"))"
             break
         fi
     done
@@ -584,10 +584,10 @@ done
 # host did first-stage's job) and its second-stage re-exec SIGSEGVs.
 api_level=$(sed -n 's/^ro.build.version.sdk=//p' $ROOTFS/system/build.prop)
 if [ "${api_level:-0}" -le 28 ]; then
-    echo "aurora-lxc-android: WARNING unexpected api_level='$api_level' (expected >=29 for second_stage launch)" >&2
+    echo "lxc-android: WARNING unexpected api_level='$api_level' (expected >=29 for second_stage launch)" >&2
 fi
 
-echo "aurora-lxc-android: starting lxc container 'android' (api ${api_level:-?})..."
+echo "lxc-android: starting lxc container 'android' (api ${api_level:-?})..."
 exec /usr/bin/lxc-start -n android -F -P /var/lib/lxc -- \
     /system/bin/env -i \
         PATH=/product/bin:/apex/com.android.runtime/bin:/apex/com.android.art/bin:/sbin:/system/sbin:/system_ext/bin:/system/bin:/system/xbin:/odm/bin:/vendor/bin:/vendor/xbin \

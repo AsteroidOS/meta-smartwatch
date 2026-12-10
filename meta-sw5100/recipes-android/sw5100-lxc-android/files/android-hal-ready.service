@@ -1,0 +1,12 @@
+[Unit]
+Description=Signal when Android container HALs are binder-ready
+After=lxc-android.service
+Requires=lxc-android.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/android-wait-hal-ready
+
+[Install]
+WantedBy=multi-user.target
