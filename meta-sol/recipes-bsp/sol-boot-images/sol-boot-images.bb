@@ -29,6 +29,10 @@ COMPATIBLE_MACHINE = "sol"
 SW5100_VKB_MODULES = "sol-vkb-modules.lst"
 SW5100_VKB_BASE_DTBS = "sol-vkb-base-1.0.dtb"
 SW5100_VKB_DEPMOD = "1"
+# sol (the Wi-Fi model this port supports) has no modem: with the node enabled,
+# the modem remoteproc fails its firmware load and subsystem restart escalates
+# to a full SoC reset about ten seconds after the Android container starts.
+SW5100_DTB_DISABLE_NODES = "/soc/remoteproc-mss@6080000"
 # Bootloader: "DisplayDxe: Resolution 456x456". The panel node (wj014sgm)
 # lives in the dtbo; the RM69090 node in the base DTB is unrelated.
 SW5100_SPLASH_WIDTH = "456"
