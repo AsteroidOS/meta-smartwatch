@@ -26,9 +26,48 @@ SRC_URI = "https://dl.dropboxusercontent.com/scl/fi/insvp7s5wp516iv56a4vx/aurora
            file://android-hal-ready.service \
            file://android-wait-hal-ready.sh \
            file://no-kmsg.conf \
-           file://bluebinder-sw5100.conf"
+           file://bluebinder-sw5100.conf \
+           file://defaults/mask-rc.list \
+           file://defaults/overlay"
 SRC_URI[md5sum] = "145a40e6e863afa6a00be6ad0fa28ea4"
 S = "${UNPACKDIR}"
+
+# Container settings, written to /etc/default/sw5100 for the start script and
+# the HAL barrier. The machine configuration can override them.
+#  SW5100_ANDROID_BIND_PARTITIONS  /android/<partition>s bound read-only into
+#                                  the container
+#  SW5100_ANDROID_DATA_SIZE        size of the container's /data tmpfs
+#  SW5100_ANDROID_READY_HALS       HALs android-hal-ready.service waits for,
+#                                  "hidl:<lshal name>" entries
+SW5100_ANDROID_BIND_PARTITIONS ?= "vendor vendor_dlkm"
+SW5100_ANDROID_DATA_SIZE ?= "512M"
+SW5100_ANDROID_READY_HALS ?= "hidl:IComposer/default hidl:IBluetoothHci/default"
+
+# Device data lives in /usr/share/sw5100-lxc-android/ (formats: see
+# sw5100-lxc-android-start.sh). A device adds its mask-rc.list,
+# disable-services.list, delete-lines.list, props.list and overlay/ to
+# SRC_URI from a bbappend; they are installed after the defaults here.
+#
+# defaults/overlay holds the rc files of all three servicemanagers
+# (servicemanager, hwservicemanager, vndservicemanager). Each runs the stock
+# Android binary with libselinux_stubs.so LD_PRELOADed -- this is exactly what
+# UBPorts does (their `mount` shows all three .rc files bind-mounted from
+# system_b, each adding `setenv LD_PRELOAD /system/lib/libselinux_stubs.so`).
+# The stub no-ops libselinux so the binaries neither abort on the missing
+# selinuxfs (apparmor kernel = no selinuxfs) NOR fail-closed on their
+# addService SELinux access-check. Without it:
+#   - vndservicemanager aborts (selinux_status_open) -> its onrestart
+#     class_restart hal cascades and crash-loops the display HALs;
+#   - the servicemanagers' access-checks fail-closed, so vendor services can't
+#     register: the Qualcomm composer never acquires `display.qservice` on
+#     vndbinder (HWCSession::Init -> "Cannot initialize composer") and never
+#     registers IComposer on hwbinder -> lipstick hangs in
+#     getService(composer@2.1) / "failed to get hwcomposer service", no pixels.
+# libselinux_stubs.so ships at /system/lib/ in the Halium-13 rootfs.img.
+# servicemanager.rc also disables media.swcodec (software codecs; it polls the
+# masked vendor codec HAL once a second forever) and statsd (framework
+# metrics), which come from APEX rc files that cannot be masked at the source.
+LXC_ANDROID_LISTS = "mask-rc.list disable-services.list delete-lines.list props.list"
 
 RDEPENDS:${PN} = "lxc util-linux-nsenter"
 
@@ -139,6 +178,31 @@ do_install() {
     install -m 0644 ${UNPACKDIR}/bluebinder-sw5100.conf \
         ${D}${systemd_unitdir}/system/bluebinder.service.d/50-sw5100.conf
 
+    install -d ${D}${sysconfdir}/default
+    printf '%s="%s"\n' \
+        SW5100_ANDROID_BIND_PARTITIONS "${SW5100_ANDROID_BIND_PARTITIONS}" \
+        SW5100_ANDROID_DATA_SIZE "${SW5100_ANDROID_DATA_SIZE}" \
+        SW5100_ANDROID_READY_HALS "${SW5100_ANDROID_READY_HALS}" \
+        > ${D}${sysconfdir}/default/sw5100
+    chmod 0644 ${D}${sysconfdir}/default/sw5100
+
+    install -d ${D}${datadir}/sw5100-lxc-android/overlay
+    for l in ${LXC_ANDROID_LISTS}; do
+        : > ${D}${datadir}/sw5100-lxc-android/$l
+        for f in ${UNPACKDIR}/defaults/$l ${UNPACKDIR}/$l; do
+            if [ -f $f ]; then
+                cat $f >> ${D}${datadir}/sw5100-lxc-android/$l
+            fi
+        done
+        chmod 0644 ${D}${datadir}/sw5100-lxc-android/$l
+    done
+    for d in ${UNPACKDIR}/defaults/overlay ${UNPACKDIR}/overlay; do
+        if [ -d $d ]; then
+            cp -R --no-preserve=ownership $d/. ${D}${datadir}/sw5100-lxc-android/overlay/
+        fi
+    done
+    find ${D}${datadir}/sw5100-lxc-android/overlay -type f -exec chmod 0644 {} +
+
     # journald drop-in: keep journald from ingesting kmsg. Vendor kernel
     # drivers (eg: sw5100_bms) storm kmsg when no Android daemon is feeding
     # them, which floods journald and stalls systemd.
@@ -160,5 +224,7 @@ FILES:${PN} = "${localstatedir}/lib/lxc/android \
                ${systemd_unitdir}/system/var-lib-lxc-android-rootfs.mount \
                ${systemd_unitdir}/system/android-hal-ready.service \
                ${systemd_unitdir}/system/bluebinder.service.d/50-sw5100.conf \
-               ${sysconfdir}/systemd/journald.conf.d/50-no-kmsg.conf"
+               ${sysconfdir}/systemd/journald.conf.d/50-no-kmsg.conf \
+               ${sysconfdir}/default/sw5100 \
+               ${datadir}/sw5100-lxc-android"
 EXCLUDE_FROM_SHLIBS = "1"

@@ -15,6 +15,10 @@
 # This barrier also restores the settle time the old design got for free by
 # starting the compositor late: we hold the UI until the HALs are up (or a
 # deadline), instead of letting it race a half-initialised container.
+#
+# The HALs waited for are SW5100_ANDROID_READY_HALS in /etc/default/sw5100:
+# "hidl:<lshal name>" entries, all of which must be registered.
+. /etc/default/sw5100
 FLAG=/run/android-hal-ready
 DEADLINE=$(( $(date +%s) + 35 ))   # hard wall-clock cap; never block the UI forever
 
@@ -24,14 +28,18 @@ hal_ready() {
     # lshal can BLOCK on an unresponsive HAL, so bound each probe with timeout;
     # and it exits non-zero (72) even on success, so gate on the greps, not $?.
     hal=$(timeout 5 nsenter -t "$pid" -m -p -- /system/bin/lshal 2>/dev/null)
-    echo "$hal" | grep -q 'IComposer/default'     || return 1
-    echo "$hal" | grep -q 'IBluetoothHci/default' || return 1
+    for entry in $SW5100_ANDROID_READY_HALS; do
+        case "$entry" in
+            hidl:*) echo "$hal" | grep -qF "${entry#hidl:}" || return 1 ;;
+            *) echo "android-hal-ready: unknown entry '$entry', ignored" >&2 ;;
+        esac
+    done
     return 0
 }
 
 while [ "$(date +%s)" -lt "$DEADLINE" ]; do
     if hal_ready; then
-        echo "android-hal-ready: composer + bluetooth HALs registered"
+        echo "android-hal-ready: registered: $SW5100_ANDROID_READY_HALS"
         : > "$FLAG"
         exit 0
     fi

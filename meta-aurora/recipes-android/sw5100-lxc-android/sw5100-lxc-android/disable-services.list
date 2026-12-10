@@ -1,0 +1,3 @@
+# Declared both in init.time_daemon.rc (emptied by mask-rc.list) and in
+# hw/init.qcom.rc. See mask-rc.list for why it cannot run.
+time_daemon
