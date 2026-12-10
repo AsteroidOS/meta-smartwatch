@@ -38,7 +38,9 @@ SRC_URI = "\
   ${SW5100_MODULES_PATCHES} \
   file://0007-amplifiers-cs40l26-drive-reset-by-physical-level.patch \
   file://0008-amplifiers-cs40l26-codec-report-state-to-monaco-asoc.patch \
+  file://0010-display-sde-connector-show-the-always-on-face-on-sol.patch \
   file://0011-touch-nt383x0-report-tap-to-wake-as-a-power-key-on-sol.patch \
+  file://0012-display-sde-connector-advertise-the-normal-brightness-range-on-sol.patch \
   file://mcu_display-Kbuild \
   file://sol_vidc_stub.c \
   file://sol-vidc-stub-Kbuild \

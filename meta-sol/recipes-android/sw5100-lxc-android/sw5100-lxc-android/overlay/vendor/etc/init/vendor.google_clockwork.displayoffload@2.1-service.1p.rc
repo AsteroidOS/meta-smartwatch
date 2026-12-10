@@ -1,0 +1,8 @@
+# displayoffload draws the always-on watchface. Started with the late_start
+# class: the stock rc marks it `disabled` and starts it from an
+# `on property:vendor.wac.state=booting` block, which nothing here sets. It
+# needs the display mux node, chowned by pre-start.d/40-display-select.sh.
+service vendor.displayoffload-hal-2-1 /vendor/bin/hw/vendor.google_clockwork.displayoffload@2.1-service.1p
+    class late_start
+    user system
+    group system

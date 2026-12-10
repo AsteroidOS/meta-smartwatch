@@ -15,6 +15,9 @@
 #    because sol's composer is AIDL composer3 and the image's layer is HIDL-only;
 #  - android-audio-policy: the vendor audio policy, filtered for
 #    module-droid-card (see the script).
+#
+# The always-on face is drawn by the vendor's displayoffload HAL (its rc in
+# overlay/, the display mux handed to it by pre-start.d/40-display-select.sh).
 FILESEXTRAPATHS:prepend:sol := "${THISDIR}/${PN}:${THISDIR}/files:"
 
 LICENSE:sol = "GPL-3.0-only & Apache-2.0 & Proprietary"
