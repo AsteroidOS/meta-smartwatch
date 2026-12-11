@@ -1,0 +1,13 @@
+[Unit]
+Description=Start the WCNSS WLAN and load the prima driver
+After=android-init.service local-fs.target
+Before=connman.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=120
+ExecStart=/usr/libexec/hoki-wlan-start
+
+[Install]
+WantedBy=multi-user.target

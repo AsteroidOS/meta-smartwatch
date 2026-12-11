@@ -1,0 +1,32 @@
+#!/bin/sh
+
+FW=/lib/firmware/wlan/prima
+WCNSS=$(ls -d /sys/devices/platform/soc/*.qcom,wcnss-wlan 2>/dev/null | head -n 1)
+
+# A missing file stalls in the firmware loader fallback.
+i=0
+while [ $i -lt 30 ]; do
+    [ -e $FW/WCNSS_qcom_cfg.ini ] && [ -e $FW/WCNSS_qcom_wlan_nv.bin ] && break
+    sleep 1
+    i=$((i + 1))
+done
+
+# The driver reads the factory MAC address once when it starts.
+mac=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot\.wifimacaddr=//p' | tail -n 1)
+echo "$mac" | grep -qiE '^[0-9a-f]{12}$' && mac=$(echo "$mac" | sed 's/../&:/g; s/:$//')
+if [ -n "$WCNSS" ] && echo "$mac" | grep -qiE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'; then
+    printf '%s\n' "$mac" > "$WCNSS/wcnss_mac_addr"
+fi
+
+# Opening the node boots the WCNSS firmware.
+{ : < /dev/wcnss_wlan; } 2>/dev/null
+
+modprobe wlan && exit 0
+
+# The driver gives up after 10 s when WCNSS is not up yet.
+i=0
+while [ $i -lt 30 ] && grep -q INVALID "$WCNSS/wcnss_version" 2>/dev/null; do
+    sleep 1
+    i=$((i + 1))
+done
+exec modprobe wlan
