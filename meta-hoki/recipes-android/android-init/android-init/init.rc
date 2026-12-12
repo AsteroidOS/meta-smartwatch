@@ -19,6 +19,13 @@ on init
     mkdir /data/vendor/
     mkdir /data/vendor/ssrdump/
     mkdir /data/vendor/bgdaemon/
+    mkdir /data/vendor/location 0770 gps gps
+    mkdir /data/vendor/location/mq 0770 gps gps
+    mkdir /data/vendor/location/xtwifi 0770 gps gps
+    mkdir /dev/socket/location 0770 gps gps
+    mkdir /dev/socket/location/mq 0770 gps gps
+    mkdir /dev/socket/location/xtra 0770 gps gps
+    mkdir /dev/socket/location/ehub 0770 gps gps
 
     mkdir /dev/graphics/
     symlink /dev/fb0 /dev/graphics/fb0
@@ -80,6 +87,12 @@ service vendor.gnss_service /vendor/bin/hw/android.hardware.gnss@1.0-service-qti
     class hal
     user gps
     group system gps radio
+
+service loc_launcher /vendor/bin/loc_launcher
+    class hal
+    user gps
+    group gps inet
+    capabilities SETUID SETGID
 
 service vendor.sensors-hal-1-0 /vendor/bin/hw/android.hardware.sensors@1.0-service
     class hal
