@@ -1,0 +1,12 @@
+[Unit]
+Description=Accept and drop Android vendor metrics (IStats)
+After=lxc-android.service
+PartOf=lxc-android.service
+
+[Service]
+ExecStart=/usr/libexec/istats-sink
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=lxc-android.service

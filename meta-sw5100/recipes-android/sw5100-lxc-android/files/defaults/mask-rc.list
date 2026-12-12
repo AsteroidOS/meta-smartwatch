@@ -17,11 +17,6 @@ vendor/etc/init/*usb*.rc
 vendor/etc/init/*gadget*.rc
 vendor/etc/init/*configfs*.rc
 
-# pixelstats_vendor is Google's Pixel telemetry daemon. It polls for
-# android.frameworks.stats.IStats/default at ~2 Hz forever, but that AIDL
-# reporting service is unavailable in this container (the running statsd
-# exposes the distinct android.os.IStatsd) -- so every poll makes
-# servicemanager fire a ctl.interface_start that init rejects with
-# "Could not find 'aidl/android.frameworks.stats.IStats/default'",
-# spamming kmsg for the whole uptime. Nothing consumes the telemetry here.
+# pixelstats_vendor is Google's Pixel telemetry daemon. Nothing consumes the
+# telemetry on AsteroidOS.
 vendor/etc/init/pixelstats-vendor.rc
