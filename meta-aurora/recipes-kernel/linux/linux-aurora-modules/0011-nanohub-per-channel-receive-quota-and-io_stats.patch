@@ -1,6 +1,8 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Florent Revest <revestflo@gmail.com>
 Date: Mon, 12 Oct 2026 00:00:00 +0000
-Subject: [PATCH] nanohub: keep one stalled channel from exhausting the receive pool
+Subject: [PATCH 10/10] nanohub: keep one stalled channel from exhausting the
+ receive pool
 
 Upstream-Status: Inappropriate [aurora-specific; works around vendor userspace]
 
@@ -34,26 +36,12 @@ occupancy and drop counters as nanohub_comms/io_stats for diagnosis.
 
 Signed-off-by: Florent Revest <revestflo@gmail.com>
 ---
---- a/private/google-modules/nanohub/main.h
-+++ b/private/google-modules/nanohub/main.h
-@@ -52,6 +52,9 @@
- 	uint8_t id;
- 	bool is_kernel;
- 	void (*on_message_received)(const char *buffer, size_t length);
-+	/* buffers currently on buf_list (under buf_wait.lock) / packets dropped by quota */
-+	int queued;
-+	unsigned long dropped;
- };
- 
- #ifdef CONFIG_NANOHUB_BL_NXP
-@@ -108,6 +111,7 @@
- 	struct wakeup_source wakesrc_read;
- 
- 	struct nanohub_io free_pool;
-+	unsigned long pool_exhausted;
- 
- 	atomic_t lock_mode;
- 	/* these 3 vars should be accessed only with wakeup_wait.lock held */
+ main.c | 79 +++++++++++++++++++++++++++++++++++++++++++++++++++++++---
+ main.h |  4 +++
+ 2 files changed, 80 insertions(+), 3 deletions(-)
+
+diff --git a/private/google-modules/nanohub/main.c b/private/google-modules/nanohub/main.c
+index fdf991a..b4f404e 100644
 --- a/private/google-modules/nanohub/main.c
 +++ b/private/google-modules/nanohub/main.c
 @@ -59,7 +59,32 @@
@@ -90,9 +78,9 @@ Signed-off-by: Florent Revest <revestflo@gmail.com>
  #define APP_FROM_HOST_EVENTID	0x000000F8
  #define FIRST_SENSOR_EVENTID	0x00000200
  #define LAST_SENSOR_EVENTID	0x000002FF
-@@ -204,6 +229,21 @@
- 	io->id = id;
+@@ -207,6 +232,21 @@ static inline void nanohub_io_init(struct nanohub_io *io,
  	io->is_kernel = is_kernel;
+ 	io->drop_when_closed = drop_when_closed;
  	atomic_set(&io->busy, 0);
 +	io->queued = 0;
 +	io->dropped = 0;
@@ -112,7 +100,7 @@ Signed-off-by: Florent Revest <revestflo@gmail.com>
  }
  
  static inline bool nanohub_io_has_buf(struct nanohub_io *io)
-@@ -230,6 +270,7 @@
+@@ -233,6 +273,7 @@ static struct nanohub_buf *nanohub_io_get_buf(struct nanohub_io *io,
  	if (nanohub_io_has_buf(io)) {
  		buf = list_first_entry(&io->buf_list, struct nanohub_buf, list);
  		list_del(&buf->list);
@@ -120,7 +108,7 @@ Signed-off-by: Florent Revest <revestflo@gmail.com>
  	}
  	spin_unlock(&io->buf_wait.lock);
  
-@@ -244,6 +285,7 @@
+@@ -247,6 +288,7 @@ static void nanohub_io_put_buf(struct nanohub_io *io,
  	spin_lock(&io->buf_wait.lock);
  	was_empty = !nanohub_io_has_buf(io);
  	list_add_tail(&buf->list, &io->buf_list);
@@ -128,7 +116,7 @@ Signed-off-by: Florent Revest <revestflo@gmail.com>
  	spin_unlock(&io->buf_wait.lock);
  
  	if (was_empty) {
-@@ -1376,8 +1418,32 @@
+@@ -1379,8 +1421,32 @@ static ssize_t nanohub_wakeup_event_msec_set(struct device *dev,
  	return count;
  }
  
@@ -161,8 +149,8 @@ Signed-off-by: Florent Revest <revestflo@gmail.com>
  	__ATTR(app_info, 0440, nanohub_app_info, NULL),
  	__ATTR(firmware_version, 0440, nanohub_firmware_query, NULL),
  	__ATTR(time_sync, 0440, nanohub_time_sync, NULL),
-@@ -1769,8 +1835,14 @@
- 	if (id == ID_NANOHUB_CLIENT && atomic_read(&io->busy) != 1) {
+@@ -1784,8 +1850,14 @@ static void nanohub_process_buffer(struct nanohub_data *data, uint8_t id,
+ 	if (io->drop_when_closed && atomic_read(&io->busy) != 1) {
  		pr_info("nanohub: dropping packet for /dev/nanohub/%d\n", id);
  	} else if (!io->is_kernel) {
 -		nanohub_io_put_buf(io, *buf);
@@ -178,7 +166,7 @@ Signed-off-by: Florent Revest <revestflo@gmail.com>
  	}
  
  	if (wakeup)
-@@ -1894,6 +1966,7 @@
+@@ -1909,6 +1981,7 @@ static int nanohub_kthread(void *arg)
  				nanohub_set_state(data, ST_IDLE);
  				continue;
  			}
@@ -186,3 +174,25 @@ Signed-off-by: Florent Revest <revestflo@gmail.com>
  			pr_warn_ratelimited("nanohub: buffers exhausted");
  			/* pending interrupt, but no room to read data -
  			 * clear interrupts */
+diff --git a/private/google-modules/nanohub/main.h b/private/google-modules/nanohub/main.h
+index 54f3d39..56c3ec8 100644
+--- a/private/google-modules/nanohub/main.h
++++ b/private/google-modules/nanohub/main.h
+@@ -53,6 +53,9 @@ struct nanohub_io {
+ 	bool is_kernel;
+ 	bool drop_when_closed;
+ 	void (*on_message_received)(const char *buffer, size_t length);
++	/* buffers currently on buf_list (under buf_wait.lock) / packets dropped by quota */
++	int queued;
++	unsigned long dropped;
+ };
+ 
+ #ifdef CONFIG_NANOHUB_BL_NXP
+@@ -109,6 +112,7 @@ struct nanohub_data {
+ 	struct wakeup_source wakesrc_read;
+ 
+ 	struct nanohub_io free_pool;
++	unsigned long pool_exhausted;
+ 
+ 	atomic_t lock_mode;
+ 	/* these 3 vars should be accessed only with wakeup_wait.lock held */

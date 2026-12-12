@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Peter Carlson <petercarlson@google.com>
+Date: Thu, 19 Sep 2024 09:12:13 -0700
+Subject: [PATCH 09/10] Update nanohub channels that drop packets on close
+
+Make sure nanohub packets are freed if the userspace client hasn't
+consumed them before exiting.
+
+Bug: 368144561
+Test: Device boots and didn't see "nanohub : buffers exhausted" log
+      messages
+Change-Id: I3faa6e064f917295eda6adc3cf8c80d177224f1d
+Signed-off-by: Peter Carlson <petercarlson@google.com>
+
+[moWerk: backported to the android13 eos branch; the channel table keeps the 13 channels this branch has, pele, bt and touch_kernel do not exist here]
+Upstream-Status: Backport [android-msm-sw5100-5.15-android15-qpr2 829edc9e550f]
+---
+ main.c | 16 ++++++++--------
+ 1 file changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/private/google-modules/nanohub/main.c b/private/google-modules/nanohub/main.c
+index ca443ea..fdf991a 100644
+--- a/private/google-modules/nanohub/main.c
++++ b/private/google-modules/nanohub/main.c
+@@ -1457,14 +1457,14 @@ static int nanohub_create_devices(struct nanohub_data *data)
+ 		{ "nanohub_comms", 1, false, false },
+ 		{ "nanohub", ID_NANOHUB_CLIENT_NUM_IDS, false, true },
+ 		{ "nanohub_audio", 1, true, false },
+-		{ "nanohub_display", 1, false, false },
+-		{ "nanohub_render", 1, false, false },
+-		{ "nanohub_debug_log", 1, false, false },
+-		{ "nanohub_metrics", 1, false, false },
+-		{ "nanohub_console", 1, false, false },
+-		{ "nanohub_rpc0", 1, false, false },
+-		{ "nanohub_rpc1", 1, false, false },
+-		{ "nanohub_brightness", 1, false, false },
++		{ "nanohub_display", 1, false, true },
++		{ "nanohub_render", 1, false, true },
++		{ "nanohub_debug_log", 1, false, true },
++		{ "nanohub_metrics", 1, false, true },
++		{ "nanohub_console", 1, false, true },
++		{ "nanohub_rpc0", 1, false, true },
++		{ "nanohub_rpc1", 1, false, true },
++		{ "nanohub_brightness", 1, false, true },
+ 		{ "nanohub_touch", 1, true, false },
+ 		{ "nanohub_display_kernel", 1, true, false },
+ 	};
