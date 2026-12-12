@@ -4,9 +4,8 @@
 # here; the stanza in hw/init.qcom.rc goes through disable-services.list.
 vendor/etc/init/init.time_daemon.rc
 
-# vendor.power.stats polls android.frameworks.stats.IStats/default once per
-# second. That framework service is not available in this HAL-only setup,
-# and AsteroidOS has no consumer for Pixel energy telemetry.
+# vendor.power.stats collects Pixel energy telemetry, which nothing consumes on
+# AsteroidOS.
 vendor/etc/init/android.hardware.power.stats-service.pixel.rc
 
 # Android services that have no consumer on AsteroidOS. The container

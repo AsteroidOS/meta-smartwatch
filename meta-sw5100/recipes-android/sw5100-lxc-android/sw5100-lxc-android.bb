@@ -70,7 +70,9 @@ SW5100_ANDROID_READY_HALS ?= "hidl:IComposer/default hidl:IBluetoothHci/default 
 # metrics), which come from APEX rc files that cannot be masked at the source.
 LXC_ANDROID_LISTS = "mask-rc.list disable-services.list delete-lines.list props.list"
 
-RDEPENDS:${PN} = "lxc util-linux-nsenter"
+# The vendor metrics clients wait for IStats once a second when no provider is
+# there; sw5100-istats-sink accepts and drops their atoms.
+RDEPENDS:${PN} = "lxc util-linux-nsenter sw5100-istats-sink"
 
 RREPLACES:${PN} = "aurora-lxc-android"
 RCONFLICTS:${PN} = "aurora-lxc-android"
