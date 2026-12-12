@@ -76,6 +76,11 @@ service sidekickgraphics-hal-1-2 /vendor/bin/hw/vendor.qti.hardware.sidekickgrap
 service nfc_hal_service /vendor/bin/hw/android.hardware.nfc@1.1-service
     class hal
 
+service vendor.gnss_service /vendor/bin/hw/android.hardware.gnss@1.0-service-qti
+    class hal
+    user gps
+    group system gps radio
+
 service vendor.sensors-hal-1-0 /vendor/bin/hw/android.hardware.sensors@1.0-service
     class hal
     oneshot
