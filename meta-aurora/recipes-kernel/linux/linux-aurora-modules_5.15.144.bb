@@ -53,9 +53,10 @@ SRC_URI = "\
   file://0002-icnss2-register-cnss-genl-family-for-ADRASTEA-too.patch \
   file://0003-bt-btpower-make-bt_clk_enable-idempotent.patch \
   file://0007-wlan-mgmt_txrx-drop-system-wakelock-so-S2R-can-arm-wow.patch \
-  file://0008-nanohub-per-channel-receive-quota-and-io_stats.patch \
-  file://0009-nanohub-drop-packets-for-channels-nobody-has-open.patch \
+  file://0008-nanohub-drop-packets-when-the-channel-is-closed.patch \
+  file://0009-nanohub-update-channels-that-drop-packets-on-close.patch \
   file://0010-touch-nt38350-report-tap-to-wake-as-a-power-key.patch \
+  file://0011-nanohub-per-channel-receive-quota-and-io_stats.patch \
 "
 KBR = "android-msm-eos-5.15-tm-wear-kr3-dr-eos"
 SRCREV_audio       = "78c8eece9b0ee28d887176fe19b3dd77b80ffbdc"
