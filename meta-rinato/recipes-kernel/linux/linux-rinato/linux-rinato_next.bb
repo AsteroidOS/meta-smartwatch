@@ -24,6 +24,10 @@ B = "${S}"
 # Tried to do it with kernel-yocto.bbclass magic, ended up wasting 5 hours debugging.
 do_configure() {
         make ARCH=arm rinato_debug_defconfig
+        # usb-moded drives a built-in configfs gadget; the built-in CDC composite gadget would take the
+        # UDC first.
+        ./scripts/config --file .config --disable USB_CDC_COMPOSITE --enable USB_CONFIGFS
+        make ARCH=arm olddefconfig
 }
 
 # S-Boot is too old for dtree support, have to use concatenated device tree
