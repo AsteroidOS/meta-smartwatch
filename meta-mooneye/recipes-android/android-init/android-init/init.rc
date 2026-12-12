@@ -8,6 +8,14 @@ on init
     # and nvram_daemon writes default records instead.
     mkdir /data 0771 root system
     mkdir /data/nvram 0771 root system
+    # The GPS HAL runs in the user's session, so it reaches mnld's sockets
+    # through the inet group (3003), which mnld also sets on its own socket.
+    mkdir /data/gps_mnl 0770 root inet
+    mkdir /data/agps_supl 0770 root root
+    mkdir /data/misc 0771 root root
+    mkdir /data/misc/gps 0770 root root
+    # Otherwise mnld writes a debug log of a few MB per GPS session.
+    copy /etc/mnl.prop /data/misc/gps/mnl.prop
     class_start core
 
 service logd /system/bin/logd
@@ -33,6 +41,13 @@ service wmtLoader /vendor/bin/wmt_loader
 
 on property:service.nvram_init=Ready
     start wmtLoader
+
+# mnld talks to the GPS driver, which wmtLoader brings up.
+service mnld /vendor/bin/mnld
+    disabled
+
+on property:init.svc.wmtLoader=stopped
+    start mnld
 
 service nvram_daemon /vendor/bin/nvram_daemon
     class core

@@ -2,7 +2,9 @@ inherit gettext
 
 SUMMARY = "Downloads the Ticwatch E & S /system and /usr/include/android folders and installs them for libhybris"
 LICENSE = "CLOSED"
-SRC_URI = "https://dl.dropboxusercontent.com/s/ubcsdhlbv09jxxo/system-mooneye.tar.gz"
+SRC_URI = "https://dl.dropboxusercontent.com/s/ubcsdhlbv09jxxo/system-mooneye.tar.gz \
+           file://60-mtk-audio.rules \
+          "
 SRC_URI[md5sum] = "c1d225bca2257d13724600b3edac0e44"
 SRC_URI[sha256sum] = "9c89cbbd9ececff94467912498b19b239a6b8f6a3a72927cf75d0400e391ac99"
 
@@ -43,12 +45,15 @@ do_install() {
 
     cd ${D}
     ln -s system/vendor vendor
+
+    install -d ${D}${sysconfdir}/udev/rules.d
+    install -m 0644 ${UNPACKDIR}/60-mtk-audio.rules ${D}${sysconfdir}/udev/rules.d/
 }
 
 do_package_qa() {
 }
 
 PACKAGES =+ "android-system android-headers"
-FILES:android-system = "/system /vendor /usr"
+FILES:android-system = "/system /vendor /usr ${sysconfdir}/udev"
 FILES:android-headers = "${libdir}/pkgconfig ${includedir}/android"
 EXCLUDE_FROM_SHLIBS = "1"
