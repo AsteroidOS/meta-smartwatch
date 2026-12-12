@@ -1,0 +1,14 @@
+# Catshark downstream SMD/QMI modem transport; Android AID_RADIO = 1001.
+# Use numeric Android IDs: host account names do not map to Android AIDs.
+# smd0 uses the base ueventd.rc radio ownership, rather than the device
+# file's system:system override, to allow the radio-owned rild to access it.
+ACTION=="add|change", KERNEL=="smd0", OWNER="1001", GROUP="1001", MODE="0640"
+ACTION=="add|change", KERNEL=="qmi", OWNER="1001", GROUP="1001", MODE="0640"
+ACTION=="add|change", KERNEL=="qmi[0-2]", OWNER="1001", GROUP="1001", MODE="0640"
+ACTION=="add|change", KERNEL=="smd_cxm_qmi", OWNER="1001", GROUP="1001", MODE="0640"
+ACTION=="add|change", KERNEL=="smd11", OWNER="1001", GROUP="1001", MODE="0660"
+ACTION=="add|change", KERNEL=="smdcntl[0-8]", OWNER="1001", GROUP="1001", MODE="0640"
+ACTION=="add|change", KERNEL=="smdcnt_rev[0-8]", OWNER="1001", GROUP="1001", MODE="0640"
+ACTION=="add|change", KERNEL=="rmnet_mux_ctrl", OWNER="1001", GROUP="1001", MODE="0640"
+# Stock rmnet_ctrl uses AID_USB = 1018; netmgrd runs as root.
+ACTION=="add|change", KERNEL=="rmnet_ctrl", OWNER="1018", GROUP="1018", MODE="0660"

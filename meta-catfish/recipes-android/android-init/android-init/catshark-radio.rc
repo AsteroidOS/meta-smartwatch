@@ -1,0 +1,23 @@
+import /vendor/etc/init/rild.legacy.rc
+
+on init
+    start catshark-radio-prepare
+
+service catshark-radio-prepare /system/bin/sh /catshark-radio-prepare.sh
+    user root
+    group root radio
+    disabled
+    oneshot
+
+on property:sys.catshark.radio_ready=1
+    start vendor.qmuxd
+    start ril-daemon
+    start vendor.netmgrd
+
+service vendor.qmuxd /vendor/bin/qmuxd
+    user root
+    group radio audio bluetooth gps nfc diag
+    disabled
+
+service vendor.netmgrd /vendor/bin/netmgrd
+    disabled
