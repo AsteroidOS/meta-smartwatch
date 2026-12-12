@@ -29,6 +29,7 @@ SRC_URI = "https://dl.dropboxusercontent.com/scl/fi/insvp7s5wp516iv56a4vx/aurora
            file://no-kmsg.conf \
            file://bluebinder-sw5100.conf \
            file://defaults/mask-rc.list \
+           file://defaults/disable-services.list \
            file://defaults/overlay"
 SRC_URI[md5sum] = "145a40e6e863afa6a00be6ad0fa28ea4"
 S = "${UNPACKDIR}"

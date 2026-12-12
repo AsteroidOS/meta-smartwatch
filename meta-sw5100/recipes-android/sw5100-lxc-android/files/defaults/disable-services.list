@@ -1,0 +1,4 @@
+# Started by the vendor post-boot scripts once sys.boot_completed is set. It
+# exits at once because the SW5100 kernels have no cpu rq-stats, and init
+# restarts it every five seconds.
+vendor.msm_irqbalance
