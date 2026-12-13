@@ -65,7 +65,6 @@ service vendor.rmt_storage /vendor/bin/rmt_storage
 
 service vendor.bluetooth-1-0 /vendor/bin/hw/android.hardware.bluetooth@1.0-service-qti
     class hal
-    oneshot
 
 service vendor.per_mgr /vendor/bin/pm-service
     class core
