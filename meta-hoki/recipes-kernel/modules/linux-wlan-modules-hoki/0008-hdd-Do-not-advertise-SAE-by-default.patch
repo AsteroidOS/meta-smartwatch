@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 21:20:06 +0100
+Subject: [PATCH 08/11] hdd: Do not advertise SAE by default
+
+With sae_enabled the driver sets NL80211_FEATURE_SAE, and current
+wpa_supplicant then selects SAE for WPA2/WPA3 transition networks. It
+sends that connect request with NL80211_WPA_VERSION_3, which kernels
+older than 5.1 (such as the 4.14 kernels this driver runs on) reject
+with -EINVAL before the driver is called: the station never connects
+to such a network, although it could use WPA2-PSK there.
+
+Default sae_enabled to 0. A configuration that knows the kernel
+accepts WPA3 can still set it.
+
+Upstream-Status: Inappropriate [CodeLinaro no longer updates prima]
+---
+ CORE/HDD/inc/wlan_hdd_cfg.h | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/CORE/HDD/inc/wlan_hdd_cfg.h b/CORE/HDD/inc/wlan_hdd_cfg.h
+index 4ee0d1b..c497fab 100644
+--- a/CORE/HDD/inc/wlan_hdd_cfg.h
++++ b/CORE/HDD/inc/wlan_hdd_cfg.h
+@@ -3281,7 +3281,7 @@ This feature requires the dependent cfg.ini "gRoamPrefer5GHz" set to 1 */
+  * sae_enabled - Enable/Disable SAE support in driver
+  * @Min: 0
+  * @Max: 1
+- * @Default: 1
++ * @Default: 0
+  *
+  * This ini is used to enable/disable SAE support in driver
+  * Driver will update config to supplicant based on this config.
+@@ -3295,7 +3295,14 @@ This feature requires the dependent cfg.ini "gRoamPrefer5GHz" set to 1 */
+  */
+ 
+ #define CFG_IS_SAE_ENABLED_NAME    "sae_enabled"
+-#define CFG_IS_SAE_ENABLED_DEFAULT (1)
++/*
++ * Off by default: SAE needs NL80211_WPA_VERSION_3 in the connect request
++ * with current wpa_supplicant, and kernels that predate it (such as 4.14)
++ * reject that with -EINVAL before the driver is called. With SAE advertised,
++ * wpa_supplicant picks it for WPA2/WPA3 transition networks and never gets
++ * connected; without it, it uses WPA2-PSK there.
++ */
++#define CFG_IS_SAE_ENABLED_DEFAULT (0)
+ #define CFG_IS_SAE_ENABLED_MIN     (0)
+ #define CFG_IS_SAE_ENABLED_MAX     (1)
+ 

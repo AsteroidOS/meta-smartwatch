@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 02:13:55 +0100
+Subject: [PATCH 01/11] Makefile: Build out of tree with KERNEL_SRC and M
+
+The Makefile passed CC=${CC} unquoted to the kernel's make, which breaks
+as soon as CC holds more than one word (a cross compiler with flags, as
+in Yocto), used SUBDIRS, which kbuild deprecated in favour of M, and
+read the kernel tree from KERNEL_SOURCE while modules_install used
+KERNEL_SRC.
+
+Use the usual out-of-tree form: KERNEL_SRC and M everywhere, and leave
+the tool variables to MAKEFLAGS. CONFIG_PRONTO_WLAN=m is passed here
+because the Kbuild builds nothing without it outside a kernel tree.
+
+Upstream-Status: Inappropriate [CodeLinaro no longer updates prima]
+---
+ Makefile | 27 ++++++++++++++++-----------
+ 1 file changed, 16 insertions(+), 11 deletions(-)
+
+diff --git a/Makefile b/Makefile
+index d5c94f0..bbc0a68 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1,17 +1,22 @@
+-default: all
++# Out-of-tree build:
++#   make KERNEL_SRC=<kernel source> M=$(pwd) [O=<kernel build dir>]
++# Tool variables given on the command line (CC, LD, ...) reach the
++# kernel's make through MAKEFLAGS, so they are not repeated here.
+ 
+-KBUILD_OPTIONS := WLAN_ROOT=$(PWD)
+-KBUILD_OPTIONS += MODNAME=wlan
++KERNEL_SRC ?= /lib/modules/$(shell uname -r)/build
++M ?= $(CURDIR)
+ 
+-all::
+-	$(MAKE) -C $(KERNEL_SOURCE) $(KBUILD_OPTIONS) $(EXTRA_CFLAGS) ARCH=$(ARCH) \
+-		SUBDIRS=$(CURDIR) CC=${CC} modules
++KBUILD_OPTIONS := WLAN_ROOT=$(abspath $(M))
++KBUILD_OPTIONS += MODNAME=wlan
++KBUILD_OPTIONS += CONFIG_PRONTO_WLAN=m
+ 
+-modules_install:
+-	$(MAKE) INSTALL_MOD_STRIP=1 -C $(KERNEL_SRC) M=$(shell pwd) modules_install
++default: all
+ 
+-clean::
+-	rm -f *.o *.ko *.mod.c *.mod.o *~ .*.cmd Module.symvers
+-	rm -rf .tmp_versions
++all:
++	$(MAKE) -C $(KERNEL_SRC) M=$(abspath $(M)) $(KBUILD_OPTIONS) modules
+ 
++modules_install:
++	$(MAKE) INSTALL_MOD_STRIP=1 -C $(KERNEL_SRC) M=$(abspath $(M)) $(KBUILD_OPTIONS) modules_install
+ 
++clean:
++	$(MAKE) -C $(KERNEL_SRC) M=$(abspath $(M)) $(KBUILD_OPTIONS) clean

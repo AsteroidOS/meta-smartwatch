@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Sat, 12 Dec 2026 12:16:14 +0100
+Subject: [PATCH 05/11] hdd: Fix the sscanf in
+ hdd_extract_assigned_int_from_str
+
+sscanf() could write 33 bytes into the 32 byte buffer, and the error
+check that followed could never be true. Scan with a width that leaves
+room for the terminating NUL and fail when nothing was parsed.
+
+Upstream-Status: Inappropriate [CodeLinaro no longer updates prima]
+---
+ CORE/HDD/src/wlan_hdd_main.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/CORE/HDD/src/wlan_hdd_main.c b/CORE/HDD/src/wlan_hdd_main.c
+index 9884c31..d9ae8fc 100644
+--- a/CORE/HDD/src/wlan_hdd_main.c
++++ b/CORE/HDD/src/wlan_hdd_main.c
+@@ -1372,8 +1372,8 @@ hdd_extract_assigned_int_from_str
+ 
+     while ((SPACE_ASCII_VALUE  == *pInPtr) && ('\0' !=  *pInPtr)) pInPtr++;
+ 
+-    val = sscanf(pInPtr, "%32s ", buf);
+-    if (val < 0 && val > strlen(pInPtr))
++    val = sscanf(pInPtr, "%31s ", buf);
++    if (val != 1)
+     {
+         return NULL;
+     }

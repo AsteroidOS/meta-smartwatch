@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 02:13:55 +0100
+Subject: [PATCH 02/11] Kbuild: Define WLAN_OPEN_SOURCE for out-of-tree builds
+
+WLAN_OPEN_SOURCE was only defined for in-kernel builds and for Android
+builds whose source path contains "opensource". An out-of-tree build
+from any other path silently drops it, and the driver then includes
+linux/wakelock.h, which 4.14 no longer has, and uses
+flush_scheduled_work() on teardown, which stalls for many seconds when
+Wi-Fi is switched off.
+
+Define it unconditionally, as the stock module was built.
+
+Upstream-Status: Inappropriate [CodeLinaro no longer updates prima]
+---
+ Kbuild | 10 ++++------
+ 1 file changed, 4 insertions(+), 6 deletions(-)
+
+diff --git a/Kbuild b/Kbuild
+index e186b91..fc41f90 100644
+--- a/Kbuild
++++ b/Kbuild
+@@ -735,13 +735,11 @@ ifeq ($(RE_ENABLE_WIFI_ON_WDI_TIMEOUT),1)
+ CDEFINES += -DWDI_RE_ENABLE_WIFI_ON_WDI_TIMEOUT
+ endif
+ 
+-ifeq ($(KERNEL_BUILD),1)
++# The open source driver is built in every configuration this tree
++# supports. Android builds got this from the "opensource" in their source
++# path; out-of-tree builds elsewhere need it as well, or the driver falls
++# back to linux/wakelock.h and flush_scheduled_work().
+ CDEFINES += -DWLAN_OPEN_SOURCE
+-endif
+-
+-ifeq ($(findstring opensource, $(WLAN_ROOT)), opensource)
+-CDEFINES += -DWLAN_OPEN_SOURCE
+-endif
+ 
+ ifeq ($(CONFIG_ENABLE_LINUX_REG), y)
+ CDEFINES += -DCONFIG_ENABLE_LINUX_REG
