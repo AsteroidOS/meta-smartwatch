@@ -1,0 +1,36 @@
+From dd02142a7d17e5f3905b10cf00a06c2ca384511e Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Mon, 14 Dec 2026 02:37:37 +0100
+Subject: [PATCH] ARM: dts: exynos3250-rinato: keep the eMMC supply on
+
+LDO12 (V_EMMC_2.8V) feeds the eMMC, but mshc_0 has no vmmc-supply, so its
+only consumer is hsotg (vusb_a). dwc2 in peripheral mode disables its
+supplies until a gadget is bound. Without a built-in gadget that switches
+the eMMC off before the root mount, which then fails with -EIO.
+
+Upstream-Status: Pending
+---
+ arch/arm/boot/dts/samsung/exynos3250-rinato.dts | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/arch/arm/boot/dts/samsung/exynos3250-rinato.dts b/arch/arm/boot/dts/samsung/exynos3250-rinato.dts
+index bfb409389989..123bff975e5c 100644
+--- a/arch/arm/boot/dts/samsung/exynos3250-rinato.dts
++++ b/arch/arm/boot/dts/samsung/exynos3250-rinato.dts
+@@ -388,6 +388,13 @@ ldo12_reg: LDO12 {
+ 					regulator-name = "V_EMMC_2.8V";
+ 					regulator-min-microvolt = <2800000>;
+ 					regulator-max-microvolt = <2800000>;
++					/*
++					 * Powers the eMMC, which has no vmmc-supply (see mshc_0).
++					 * hsotg lists it as vusb_a and disables it while no gadget is
++					 * bound, which cuts the eMMC off under the running system.
++					 */
++					regulator-always-on;
++					regulator-boot-on;
+ 					samsung,ext-control-gpios = <&gpk0 2 GPIO_ACTIVE_HIGH>;
+ 				};
+ 
+-- 
+2.56.1
+
