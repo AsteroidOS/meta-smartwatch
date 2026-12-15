@@ -1,0 +1,15 @@
+[Unit]
+Description=triggerfish: derive PulseAudio's droid audio policy configuration
+# The source is on the vendor partition; PulseAudio reads the result when the
+# user session starts.
+After=vendor.mount
+Requires=vendor.mount
+Before=user@1000.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/triggerfish-audio-policy.sh
+
+[Install]
+WantedBy=multi-user.target

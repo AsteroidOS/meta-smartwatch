@@ -1,6 +1,23 @@
 on init
+    # The sensors HAL looks for the sensor registry here.
+    mkdir /mnt/vendor/
+    symlink /persist /mnt/vendor/persist
+
+    # Only one of these exists; it is subsys3 on this kernel.
+    write /sys/devices/platform/soc/4080000.qcom,mss/subsys1/restart_level "RELATED"
     write /sys/devices/platform/soc/4080000.qcom,mss/subsys2/restart_level "RELATED"
+    write /sys/devices/platform/soc/4080000.qcom,mss/subsys3/restart_level "RELATED"
+    write /sys/devices/platform/soc/4080000.qcom,mss/subsys4/restart_level "RELATED"
+
+    exec -- /sbin/modprobe -a audio_q6_notifier audio_apr audio_wglink audio_bg_glink audio_adsp_loader audio_q6 audio_swr audio_swr_ctrl audio_wcd_core audio_machine audio_wcd9xxx audio_bg_codec audio_stub audio_platform
     write /sys/kernel/boot_adsp/boot 1
+
+    chown system audio /dev/msm_audio_cal
+    chown system audio /dev/msm_rtac
+    chown system audio /dev/avtimer
+    chmod 0660 /dev/msm_audio_cal
+    chmod 0660 /dev/msm_rtac
+    chmod 0660 /dev/avtimer
 
     mkdir /dev/graphics/
     symlink /dev/fb0 /dev/graphics/fb0
@@ -24,6 +41,18 @@ on init
     # The Bluetooth HAL takes its address from this property.
     setprop persist.vendor.service.bdroid.bdaddr ${ro.boot.vendor.btmacaddr}
 
+    mkdir /data/vendor 0771 root root
+    mkdir /data/vendor/location 0770 1021 1021
+    mkdir /data/vendor/location/mq 0770 1021 1021
+    mkdir /data/vendor/location/xtwifi 0770 1021 1021
+    mkdir /data/misc 01771 root root
+    mkdir /data/misc/location 0770 1021 1021
+    mkdir /dev/socket/location 0770 1021 1021
+    mkdir /dev/socket/location/mq 0770 1021 1021
+    mkdir /dev/socket/location/xtra 0770 1021 1021
+    mkdir /dev/socket/qmux_gps 0770 1021 1021
+    chmod 2770 /dev/socket/qmux_gps
+
     class_start core
     class_start hal
 
@@ -37,3 +66,34 @@ service wcnss_service /vendor/bin/wcnss_service
     class core
     user root
     oneshot
+
+# Boots the BG companion chip, which carries the audio codec.
+service vendor.sidekickgraphics-hal-1-1 /vendor/bin/hw/vendor.qti.hardware.sidekickgraphics@1.1-service
+    class hal
+
+# The sensors HAL waits for these IPC router security rules.
+service irsc_util /vendor/bin/irsc_util /vendor/etc/sec_config
+    class core
+    oneshot
+
+# The modem DSP runs the audio stack; without this its initialization stalls.
+service mdsprpcd /vendor/bin/mdsprpcd
+    class core
+
+# The sensors are behind the modem DSP's sensor core, reached through this HAL.
+service vendor.sensors-hal-1-0 /vendor/bin/hw/android.hardware.sensors@1.0-service
+    class hal
+
+# The location stack votes for the modem's power through this.
+service per_mgr /vendor/bin/pm-service
+    class core
+
+service vendor.gnss_service /vendor/bin/hw/android.hardware.gnss@1.0-service-qti
+    class hal
+    user 1021
+    group 1000 1021 1001
+
+# loc_launcher starts as root, drops to the gps user (1021) and starts xtra-daemon.
+service loc_launcher /vendor/bin/loc_launcher
+    class hal
+    group 1021 3003 2002 1010

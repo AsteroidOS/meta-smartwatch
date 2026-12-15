@@ -1,0 +1,134 @@
+From 8a6c7e7b556a23cbd05fe91848b68c62a01d146f Mon Sep 17 00:00:00 2001
+From: Philip Russell <argosphil@murena.io>
+Date: Fri, 25 Aug 2023 12:26:10 +0000
+Subject: [PATCH] Avoid shell expansion in recursively-expanded variable
+
+GNU Make changed the behavior of that particular (avoidable and problematic)
+construct. Eagerly expanding the timestamp fixes the build on Mickledore.
+Upstream-Status: Inappropriate
+---
+ asoc/Kbuild                   | 3 ++-
+ asoc/codecs/Kbuild            | 3 ++-
+ asoc/codecs/msm_bg/Kbuild     | 3 ++-
+ asoc/codecs/msm_sdw/Kbuild    | 3 ++-
+ asoc/codecs/sdm660_cdc/Kbuild | 3 ++-
+ asoc/codecs/wcd934x/Kbuild    | 3 ++-
+ dsp/Kbuild                    | 3 ++-
+ dsp/codecs/Kbuild             | 3 ++-
+ ipc/Kbuild                    | 3 ++-
+ soc/Kbuild                    | 3 ++-
+ 10 files changed, 20 insertions(+), 10 deletions(-)
+
+diff --git a/asoc/Kbuild b/asoc/Kbuild
+index 76e852f..d7c292c 100644
+--- a/asoc/Kbuild
++++ b/asoc/Kbuild
+@@ -249,4 +249,5 @@ obj-$(CONFIG_SND_SOC_CPE) += cpe_lsm_dlkm.o
+ cpe_lsm_dlkm-y := $(CPE_LSM_OBJS)
+ 
+ # inject some build related information
+-DEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
++TIMESTAMP := $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
++CDEFINES += -DBUILD_TIMESTAMP=\"$(TIMESTAMP)\"
+diff --git a/asoc/codecs/Kbuild b/asoc/codecs/Kbuild
+index a1fbfd9..364ab8e 100644
+--- a/asoc/codecs/Kbuild
++++ b/asoc/codecs/Kbuild
+@@ -234,4 +234,5 @@ obj-$(CONFIG_SND_SOC_MSM_HDMI_CODEC_RX) += hdmi_dlkm.o
+ hdmi_dlkm-y := $(HDMICODEC_OBJS)
+ 
+ # inject some build related information
+-DEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
++TIMESTAMP := $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
++CDEFINES += -DBUILD_TIMESTAMP=\"$(TIMESTAMP)\"
+diff --git a/asoc/codecs/msm_bg/Kbuild b/asoc/codecs/msm_bg/Kbuild
+index 44b233f..868985e 100644
+--- a/asoc/codecs/msm_bg/Kbuild
++++ b/asoc/codecs/msm_bg/Kbuild
+@@ -95,4 +95,5 @@ obj-$(CONFIG_SND_SOC_BG_CODEC) += audio_bg_codec.o
+ audio_bg_codec-y := $(BG_CODEC_CDC_OBJS)
+ 
+ # inject some build related information
+-DEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
++TIMESTAMP := $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
++CDEFINES += -DBUILD_TIMESTAMP=\"$(TIMESTAMP)\"
+diff --git a/asoc/codecs/msm_sdw/Kbuild b/asoc/codecs/msm_sdw/Kbuild
+index f7787b5..476355d 100644
+--- a/asoc/codecs/msm_sdw/Kbuild
++++ b/asoc/codecs/msm_sdw/Kbuild
+@@ -121,4 +121,5 @@ obj-$(CONFIG_SND_SOC_MSM_SDW) += msm_sdw_dlkm.o
+ msm_sdw_dlkm-y := $(MSM_SDW_OBJS)
+ 
+ # inject some build related information
+-DEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
++TIMESTAMP := $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
++CDEFINES += -DBUILD_TIMESTAMP=\"$(TIMESTAMP)\"
+diff --git a/asoc/codecs/sdm660_cdc/Kbuild b/asoc/codecs/sdm660_cdc/Kbuild
+index b99542f..ef44200 100644
+--- a/asoc/codecs/sdm660_cdc/Kbuild
++++ b/asoc/codecs/sdm660_cdc/Kbuild
+@@ -139,4 +139,5 @@ digital_cdc_dlkm-y := $(DIGITAL_CDC_OBJS)
+ obj-$(CONFIG_SND_SOC_DIGITAL_CDC_LEGACY) += digital_cdc_dlkm.o
+ digital_cdc_dlkm-y := $(DIGITAL_CDC_OBJS)
+ # inject some build related information
+-DEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
++TIMESTAMP := $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
++CDEFINES += -DBUILD_TIMESTAMP=\"$(TIMESTAMP)\"
+diff --git a/asoc/codecs/wcd934x/Kbuild b/asoc/codecs/wcd934x/Kbuild
+index 15c7406..6b35acd 100644
+--- a/asoc/codecs/wcd934x/Kbuild
++++ b/asoc/codecs/wcd934x/Kbuild
+@@ -107,4 +107,5 @@ obj-$(CONFIG_SND_SOC_WCD934X) += wcd934x_dlkm.o
+ wcd934x_dlkm-y := $(WCD934X_OBJS)
+ 
+ # inject some build related information
+-DEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
++TIMESTAMP := $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
++CDEFINES += -DBUILD_TIMESTAMP=\"$(TIMESTAMP)\"
+diff --git a/dsp/Kbuild b/dsp/Kbuild
+index aab84ef..3ea996b 100644
+--- a/dsp/Kbuild
++++ b/dsp/Kbuild
+@@ -178,4 +178,5 @@ obj-$(CONFIG_MSM_QDSP6_PDR) += audio_q6_pdr.o
+ audio_q6_pdr-y := $(QDSP6_PDR_OBJS)
+ 
+ # inject some build related information
+-DEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
++TIMESTAMP := $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
++CDEFINES += -DBUILD_TIMESTAMP=\"$(TIMESTAMP)\"
+diff --git a/dsp/codecs/Kbuild b/dsp/codecs/Kbuild
+index a156062..d521182 100644
+--- a/dsp/codecs/Kbuild
++++ b/dsp/codecs/Kbuild
+@@ -144,4 +144,5 @@ obj-$(CONFIG_MSM_QDSP6V2_CODECS) += audio_native.o
+ audio_native-y := $(NATIVE_OBJS)
+ 
+ # inject some build related information
+-DEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
++TIMESTAMP := $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
++CDEFINES += -DBUILD_TIMESTAMP=\"$(TIMESTAMP)\"
+diff --git a/ipc/Kbuild b/ipc/Kbuild
+index b4a0f98..e0b0c88 100644
+--- a/ipc/Kbuild
++++ b/ipc/Kbuild
+@@ -224,4 +224,5 @@ obj-$(CONFIG_WCD_DSP_GLINK) += audio_wglink.o
+ audio_wglink-y := $(WDSP_GLINK)
+ 
+ # inject some build related information
+-CDEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
++CTIMESTAMP := $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
++CDEFINES += -DBUILD_TIMESTAMP=\"$(TIMESTAMP)\"
+diff --git a/soc/Kbuild b/soc/Kbuild
+index c9c44c9..3a95b84 100644
+--- a/soc/Kbuild
++++ b/soc/Kbuild
+@@ -142,4 +142,5 @@ obj-$(CONFIG_SOUNDWIRE_WCD_CTRL) += audio_swr_ctrl.o
+ audio_swr_ctrl-y := $(SWR_CTRL_OBJS)
+ 
+ # inject some build related information
+-DEFINES += -DBUILD_TIMESTAMP=\"$(shell date -u +'%Y-%m-%dT%H:%M:%SZ')\"
++TIMESTAMP := $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
++CDEFINES += -DBUILD_TIMESTAMP=\"$(TIMESTAMP)\"
+-- 
+2.56.0
+
