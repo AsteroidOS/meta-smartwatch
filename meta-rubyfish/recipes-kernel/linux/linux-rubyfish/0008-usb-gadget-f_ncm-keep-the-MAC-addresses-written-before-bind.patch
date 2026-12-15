@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: moWerk <mo@mowerk.net>
+Date: Tue, 15 Dec 2026 02:00:02 +0100
+Subject: [PATCH] usb: gadget: f_ncm: keep the MAC addresses written before
+ bind
+
+This vendor f_ncm creates the net_device in ncm_bind() and frees it in
+ncm_unbind(), and its dev_addr and host_addr attributes refuse writes
+until the function is bound ("Gadget function do not bind yet.") and
+while a configuration uses it. A configfs gadget therefore cannot set
+either address: every bind, which every USB mode change is, draws new
+random MAC addresses on both ends of the link.
+
+Keep the addresses written to configfs in the function options and
+apply them to the net_device at every bind, so they persist the way
+they do with mainline f_ncm, which creates the net_device once at
+instance allocation.
+
+Assisted-by: Claude:claude-opus-5-5
+
+Upstream-Status: Inappropriate [vendor kernel; mainline f_ncm keeps the net_device for the instance]
+---
+ drivers/usb/gadget/function/f_ncm.c | 77 +++++++++++++++++++++++++++--
+ drivers/usb/gadget/function/u_ncm.h |  8 +++
+ 2 files changed, 81 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f_ncm.c
+index 373c31a..a6c523e 100644
+--- a/drivers/usb/gadget/function/f_ncm.c
++++ b/drivers/usb/gadget/function/f_ncm.c
+@@ -1435,6 +1435,10 @@ static int ncm_bind(struct usb_configuration *c, struct usb_function *f)
+ 			goto error;
+ 		}
+ 		gether_set_gadget(ncm_opts->net, cdev->gadget);
++		if (ncm_opts->dev_addr[0])
++			gether_set_dev_addr(ncm_opts->net, ncm_opts->dev_addr);
++		if (ncm_opts->host_addr[0])
++			gether_set_host_addr(ncm_opts->net, ncm_opts->host_addr);
+ 		status = gether_register_netdev(ncm_opts->net);
+ 		mutex_unlock(&ncm_opts->lock);
+ 		if (status) {
+@@ -1580,11 +1584,76 @@ static inline struct f_ncm_opts *to_f_ncm_opts(struct config_item *item)
+ /* f_ncm_item_ops */
+ USB_ETHERNET_CONFIGFS_ITEM(ncm);
+ 
+-/* f_ncm_opts_dev_addr */
+-USB_ETHERNET_CONFIGFS_ITEM_ATTR_DEV_ADDR(ncm);
++/*
++ * dev_addr and host_addr can be written before the function is bound: the
++ * value is kept in the opts and applied to the net_device created at bind.
++ * While a configuration uses the function they cannot be changed.
++ */
++static ssize_t ncm_opts_addr_show(struct f_ncm_opts *opts, char *page,
++				  bool host)
++{
++	const char *saved = host ? opts->host_addr : opts->dev_addr;
++	int result;
++
++	mutex_lock(&opts->lock);
++	if (opts->bound)
++		result = host ? gether_get_host_addr(opts->net, page, PAGE_SIZE) :
++				gether_get_dev_addr(opts->net, page, PAGE_SIZE);
++	else
++		result = saved[0] ? scnprintf(page, PAGE_SIZE, "%s\n", saved) : 0;
++	mutex_unlock(&opts->lock);
++
++	return result;
++}
++
++static ssize_t ncm_opts_addr_store(struct f_ncm_opts *opts, const char *page,
++				   size_t len, bool host)
++{
++	char *saved = host ? opts->host_addr : opts->dev_addr;
++	u8 mac[ETH_ALEN];
++	int ret = 0;
++
++	if (len < 17 || !mac_pton(page, mac) || !is_valid_ether_addr(mac))
++		return -EINVAL;
++
++	mutex_lock(&opts->lock);
++	if (opts->refcnt) {
++		mutex_unlock(&opts->lock);
++		return -EBUSY;
++	}
++	snprintf(saved, sizeof(opts->dev_addr), "%pM", mac);
++	if (opts->bound)
++		ret = host ? gether_set_host_addr(opts->net, saved) :
++			     gether_set_dev_addr(opts->net, saved);
++	mutex_unlock(&opts->lock);
++
++	return ret ? ret : len;
++}
++
++static ssize_t ncm_opts_dev_addr_show(struct config_item *item, char *page)
++{
++	return ncm_opts_addr_show(to_f_ncm_opts(item), page, false);
++}
++
++static ssize_t ncm_opts_dev_addr_store(struct config_item *item,
++				       const char *page, size_t len)
++{
++	return ncm_opts_addr_store(to_f_ncm_opts(item), page, len, false);
++}
++
++static ssize_t ncm_opts_host_addr_show(struct config_item *item, char *page)
++{
++	return ncm_opts_addr_show(to_f_ncm_opts(item), page, true);
++}
++
++static ssize_t ncm_opts_host_addr_store(struct config_item *item,
++					const char *page, size_t len)
++{
++	return ncm_opts_addr_store(to_f_ncm_opts(item), page, len, true);
++}
+ 
+-/* f_ncm_opts_host_addr */
+-USB_ETHERNET_CONFIGFS_ITEM_ATTR_HOST_ADDR(ncm);
++CONFIGFS_ATTR(ncm_opts_, dev_addr);
++CONFIGFS_ATTR(ncm_opts_, host_addr);
+ 
+ /* f_ncm_opts_qmult */
+ USB_ETHERNET_CONFIGFS_ITEM_ATTR_QMULT(ncm);
+diff --git a/drivers/usb/gadget/function/u_ncm.h b/drivers/usb/gadget/function/u_ncm.h
+index b4541e2..5a64231 100644
+--- a/drivers/usb/gadget/function/u_ncm.h
++++ b/drivers/usb/gadget/function/u_ncm.h
+@@ -31,6 +31,14 @@ struct f_ncm_opts {
+ 	 */
+ 	struct mutex			lock;
+ 	int				refcnt;
++
++	/*
++	 * MAC addresses written to configfs. The net_device only exists while
++	 * the function is bound and is created again at every bind; these are
++	 * applied to it each time.
++	 */
++	char				dev_addr[18];
++	char				host_addr[18];
+ };
+ 
+ extern struct device *create_function_device(char *name);
