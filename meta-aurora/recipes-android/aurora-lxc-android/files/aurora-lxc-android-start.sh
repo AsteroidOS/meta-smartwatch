@@ -188,7 +188,7 @@ overlay_insmod_cfg init.insmod.aurora.cfg \
     vendor.device.modules.ready vendor.all.modules.ready vendor.all.devices.ready
 
 # Mask vendor init's USB scripts. AsteroidOS owns the USB gadget end-to-end
-# (init_gfs.service stages /config/usb_gadget/g1; aurora-udc-bind binds UDC
+# (usb-moded-select prepares /config/usb_gadget/g1; usb-moded binds the UDC
 # once adbd has its FunctionFS endpoints). Halium already neutralizes the
 # system-side USB init (init.rc's `import init.usb*.rc` lines are commented
 # out, usbd points to /system/bin/usbd_DISABLED, USB HALs are *_HYBRIS_DISABLED
@@ -198,8 +198,8 @@ overlay_insmod_cfg init.insmod.aurora.cfg \
 # Letting Qualcomm's init.qti.usb*.rc / init.usb.configfs.rc run rewrites g1's
 # functions + configs/b.1 (the full QTI composite: ffs.adb + ffs.diag + mtp +
 # ptp + mass_storage + accessory + qdss + uac2 + uvc) and binds the UDC --
-# aurora-udc-bind then sees ffs.adb removed, recreates an empty function, and
-# the kernel refuses to bind UDC with ENODEV (no FunctionFS backing).
+# usb-moded then finds ffs.adb removed, and the kernel refuses to bind the UDC
+# with ENODEV (no FunctionFS backing).
 # Bind-mount an empty file over each so Android init parses nothing for them.
 VENDOR_INIT="$ROOTFS/vendor/etc/init"
 if [ -d "$VENDOR_INIT" ]; then
@@ -403,8 +403,8 @@ if [ -f "$IZAT_CONF" ] && ! mountpoint -q "$IZAT_CONF"; then
 fi
 
 # Dump g1 state BEFORE container starts so we can compare against what
-# aurora-udc-bind sees later. init_gfs.service should have created g1 with
-# ffs.adb; this lets us know whether anything is touching it before LXC.
+# usb-moded sees later. usb-moded-select created g1 with ffs.adb; this lets
+# us know whether anything is touching it before LXC.
 echo "aurora-lxc-android: /config/usb_gadget state BEFORE container start:"
 for g in /config/usb_gadget/*; do
     [ -d "$g" ] || continue
