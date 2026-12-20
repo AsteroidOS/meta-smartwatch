@@ -38,6 +38,10 @@ do_install:append() {
     # dynamic linker at /system/bin/linker and libraries at /system/lib.
     ln -sf usr/libexec/hal-droid/system ${D}/system
     ln -sf usr/libexec/hal-droid/system/vendor ${D}/vendor
+    # The Qualcomm location libraries read /etc/gps.conf; Android's /etc is
+    # /system/etc.
+    install -d ${D}${sysconfdir}
+    ln -sf /system/etc/gps.conf ${D}${sysconfdir}/gps.conf
 }
 
-FILES:android-system:append = " /system /vendor"
+FILES:android-system:append = " /system /vendor ${sysconfdir}/gps.conf"
