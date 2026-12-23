@@ -16,6 +16,7 @@ SW5100_KERNEL_PATCHES = "\
     file://modfinal-cc-o-c-respfile.patch \
     file://eud-secure-fail-nonfatal.patch \
     file://rtc-pm8xxx-read-only.patch \
+    file://vhci-no-suspend-notifier.patch \
 "
 SW5100_KERNEL_PATCHES_LATE = "\
     file://0001-video-fbdev-add-qcom-continuous-splash-framebuffer.patch \
