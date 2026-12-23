@@ -8,3 +8,9 @@
 # boot (audio + the sensor pipeline) on the adjacent line stays.
 vendor/etc/init/hw/init.qti.kernel.rc|boot_cdsp/boot
 vendor/etc/init/hw/init.qti.kernel.rc|cvp/cvp/boot
+
+# The kernel post-boot script that sys.boot_completed starts clears the qcom-lpm
+# sleep_disabled default. On aurora the deeper low-power modes that unlocks wake
+# the watch on every qbg fuel gauge interrupt (~0.7 suspends a second, 2 % of the
+# time asleep), so sleep_disabled stays 1.
+vendor/bin/init.kernel.post_boot-monaco.sh|qcom_lpm/parameters/sleep_disabled
