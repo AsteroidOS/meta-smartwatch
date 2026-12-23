@@ -232,7 +232,9 @@ EOF
 $(list props.list)
 EOF
     mv "$copy.tmp" "$copy"
-    chmod 0644 "$copy"
+    # Keep the mode of the original: the edited files include vendor scripts
+    # that init runs.
+    chmod "$(stat -c %a "$f")" "$copy"
     if mount --bind "$copy" "$f"; then
         echo "lxc-android: edited $rel"
     fi
