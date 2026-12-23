@@ -1,5 +1,8 @@
 [Unit]
 Description=Underclock CPU and GPU to save battery life
+# After the vendor post-boot scripts, which set their own governor once the
+# container has sys.boot_completed.
+After=android-hal-ready.service
 
 [Service]
 Type=oneshot
@@ -7,4 +10,4 @@ ExecStartPre=/bin/sleep 20
 ExecStart=/usr/bin/underclock
 
 [Install]
-WantedBy=basic.target
+WantedBy=multi-user.target
