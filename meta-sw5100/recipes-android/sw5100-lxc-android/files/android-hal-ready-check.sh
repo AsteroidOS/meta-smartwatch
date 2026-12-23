@@ -29,6 +29,11 @@
 # stock once the framework is up; these containers have no system_server. The
 # vendor init scripts key their post-boot work on it (kernel and post-boot
 # tuning, lmkd, thermal, adsp watchdog).
+#
+# Last, the booted A/B slot is marked successful through the container's
+# boot-control HAL. On stock the container's init runs update_verifier on
+# zygote-start, which these containers never reach, and the bootloader drops
+# to fastboot once the slot has run out of tries.
 . /etc/default/sw5100
 FLAG=/run/android-hal-ready
 # The cap is measured on uptime: the wall clock is stepped forward early in
@@ -84,11 +89,36 @@ boot_completed() {
     fi
 }
 
+mark_slot() {
+    pid=$(lxc-info -n android -p 2>/dev/null | awk '{print $2}')
+    [ -n "$pid" ] || return 0
+    in_container() { nsenter -t "$pid" -m -p -- "$@"; }
+    if in_container /system/bin/ls /system/bin/bootctl >/dev/null 2>&1; then
+        tool="/system/bin/bootctl mark-boot-successful"
+    elif in_container /system/bin/ls /system/bin/update_verifier >/dev/null 2>&1; then
+        tool=/system/bin/update_verifier
+    else
+        return 0
+    fi
+    # The boot-control HAL can come up after the HALs waited for above.
+    i=0
+    while [ "$i" -lt 60 ] && ! pgrep -f 'android\.hardware\.boot' >/dev/null; do
+        sleep 1
+        i=$((i + 1))
+    done
+    if in_container $tool >/dev/null 2>&1; then
+        echo "android-hal-ready: boot slot marked successful"
+    else
+        echo "android-hal-ready: could not mark the boot slot successful" >&2
+    fi
+}
+
 while [ "$(uptime_s)" -lt "$DEADLINE" ]; do
     if hal_ready; then
         echo "android-hal-ready: registered: $SW5100_ANDROID_READY_HALS"
         : > "$FLAG"
         boot_completed
+        mark_slot
         exit 0
     fi
     sleep 1
@@ -97,4 +127,5 @@ done
 echo "android-hal-ready: deadline reached before HALs registered; releasing UI anyway" >&2
 : > "$FLAG"
 boot_completed
+mark_slot
 exit 0
