@@ -171,7 +171,11 @@ EXT_MODULES = "\
 #    backported the 4-arg MLO cfg80211_ch_switch_notify, which qcacld cannot
 #    auto-detect, so it must be told to use the 4-arg path.
 
+# HOSTCC: host tools such as scripts/extract-cert link against openssl-native
+# from the native sysroot, as the kernel recipe's do_compile does, not against
+# the build host's libcrypto.
 KMOD_MAKE = "make -C ${KDIR} O=${KOUT} ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+  HOSTCC='${BUILD_CC} ${BUILD_CFLAGS} ${BUILD_LDFLAGS}' \
   CROSS_COMPILE=aarch64-linux-gnu- \
   CC='${LLVM_BIN}/clang --target=aarch64-linux-gnu -fuse-ld=lld' \
   LD='${LLVM_BIN}/ld.lld' AR='${LLVM_BIN}/llvm-ar' \
