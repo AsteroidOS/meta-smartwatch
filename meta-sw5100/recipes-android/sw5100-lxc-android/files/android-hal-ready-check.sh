@@ -18,6 +18,11 @@
 #
 # The HALs waited for are SW5100_ANDROID_READY_HALS in /etc/default/sw5100:
 # "hidl:<lshal name>" entries, all of which must be registered.
+#
+# Then sys.boot_completed is set in the container, as system_server does on
+# stock once the framework is up; these containers have no system_server. The
+# vendor init scripts key their post-boot work on it (kernel and post-boot
+# tuning, lmkd, thermal, adsp watchdog).
 . /etc/default/sw5100
 FLAG=/run/android-hal-ready
 # The cap is measured on uptime: the wall clock is stepped forward early in
@@ -40,10 +45,20 @@ hal_ready() {
     return 0
 }
 
+boot_completed() {
+    pid=$(lxc-info -n android -p 2>/dev/null | awk '{print $2}')
+    if [ -n "$pid" ] && nsenter -t "$pid" -m -p -- /system/bin/setprop sys.boot_completed 1; then
+        echo "android-hal-ready: sys.boot_completed set"
+    else
+        echo "android-hal-ready: could not set sys.boot_completed" >&2
+    fi
+}
+
 while [ "$(uptime_s)" -lt "$DEADLINE" ]; do
     if hal_ready; then
         echo "android-hal-ready: registered: $SW5100_ANDROID_READY_HALS"
         : > "$FLAG"
+        boot_completed
         exit 0
     fi
     sleep 1
@@ -51,4 +66,5 @@ done
 
 echo "android-hal-ready: deadline reached before HALs registered; releasing UI anyway" >&2
 : > "$FLAG"
+boot_completed
 exit 0
