@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gabriele M <moto.falcon.git@gmail.com>
+Date: Tue, 18 Aug 2015 23:49:13 +0200
+Subject: [PATCH 11/11] prima: Fix the non-debug build
+
+From Dev-msm8953/vendor_qcom_opensource_wlan_prima commit 2412549e ("prima: Fix non-debug build and switch to it"), without its Kbuild change.
+
+Upstream-Status: Inappropriate [CodeLinaro no longer updates prima]
+---
+ CORE/HDD/src/wlan_hdd_wext.c      | 2 ++
+ CORE/MAC/inc/macTrace.h           | 5 -----
+ CORE/MAC/src/pe/lim/limApi.c      | 2 +-
+ CORE/SME/inc/smsDebug.h           | 5 +++++
+ CORE/SME/src/sme_common/sme_Api.c | 6 ++++--
+ CORE/VOSS/inc/vos_trace.h         | 1 +
+ 6 files changed, 13 insertions(+), 8 deletions(-)
+
+diff --git a/CORE/HDD/src/wlan_hdd_wext.c b/CORE/HDD/src/wlan_hdd_wext.c
+index b45ae58..b552011 100644
+--- a/CORE/HDD/src/wlan_hdd_wext.c
++++ b/CORE/HDD/src/wlan_hdd_wext.c
+@@ -6993,6 +6993,7 @@ static int __iw_get_char_setnone(struct net_device *dev,
+    *And currently it only checks P2P_CLIENT adapter.
+    *P2P_DEVICE and P2P_GO have not been added as of now.
+ */
++#ifdef TRACE_RECORD
+         case WE_GET_STATES:
+         {
+             int buf = 0, len = 0;
+@@ -7129,6 +7130,7 @@ static int __iw_get_char_setnone(struct net_device *dev,
+             wrqu->data.length = strlen(extra)+1;
+             break;
+         }
++#endif
+ 
+         case WE_GET_CFG:
+         {
+diff --git a/CORE/MAC/inc/macTrace.h b/CORE/MAC/inc/macTrace.h
+index 2ee4c7f..a1c99d3 100644
+--- a/CORE/MAC/inc/macTrace.h
++++ b/CORE/MAC/inc/macTrace.h
+@@ -43,9 +43,6 @@
+ 
+ #include "aniGlobal.h"
+ 
+-
+-#ifdef TRACE_RECORD
+-
+ #define MAC_TRACE_GET_MODULE_ID(data) ((data >> 8) & 0xff)
+ #define MAC_TRACE_GET_MSG_ID(data)       (data & 0xffff)
+ 
+@@ -80,5 +77,3 @@ tANI_U8* macTraceGetTLState(tANI_U16 tlState);
+ 
+ #endif
+ 
+-#endif
+-
+diff --git a/CORE/MAC/src/pe/lim/limApi.c b/CORE/MAC/src/pe/lim/limApi.c
+index 35aa4ff..1164940 100644
+--- a/CORE/MAC/src/pe/lim/limApi.c
++++ b/CORE/MAC/src/pe/lim/limApi.c
+@@ -1086,8 +1086,8 @@ tSirRetStatus peOpen(tpAniSirGlobal pMac, tMacOpenParameters *pMacOpenParam)
+      */
+ #ifdef LIM_TRACE_RECORD
+     MTRACE(limTraceInit(pMac));
+-#endif
+     lim_register_debug_callback();
++#endif
+     return eSIR_SUCCESS;
+ }
+ 
+diff --git a/CORE/SME/inc/smsDebug.h b/CORE/SME/inc/smsDebug.h
+index ec5ae58..85d495b 100644
+--- a/CORE/SME/inc/smsDebug.h
++++ b/CORE/SME/inc/smsDebug.h
+@@ -45,10 +45,15 @@
+ #define __printf(a,b)
+ #endif
+ 
++#ifdef WLAN_DEBUG
+ void __printf(3,4)
+ smsLog(tpAniSirGlobal pMac, tANI_U32 loglevel, const char *pString, ...);
+ 
+ void __printf(3,4)
+ pmcLog(tpAniSirGlobal pMac, tANI_U32 loglevel, const char *pString, ...);
++#else
++#define smsLog(arg...)
++#define pmcLog(arg...)
++#endif
+ 
+ #endif // __SMS_DEBUG_H__
+diff --git a/CORE/SME/src/sme_common/sme_Api.c b/CORE/SME/src/sme_common/sme_Api.c
+index 92e94d1..27af707 100644
+--- a/CORE/SME/src/sme_common/sme_Api.c
++++ b/CORE/SME/src/sme_common/sme_Api.c
+@@ -1729,7 +1729,9 @@ eHalStatus sme_Open(tHalHandle hHal)
+ 
+       sme_p2pOpen(pMac);
+       smeTraceInit(pMac);
++#ifdef SME_TRACE_RECORD
+       sme_register_debug_callback();
++#endif
+ 
+    }while (0);
+ 
+@@ -7180,6 +7182,7 @@ VOS_STATUS sme_DbgWriteMemory(tHalHandle hHal, v_U32_t memAddr, v_U8_t *pBuf, v_
+ }
+ 
+ 
++#ifdef WLAN_DEBUG
+ void pmcLog(tpAniSirGlobal pMac, tANI_U32 loglevel, const char *pString, ...)
+ {
+     VOS_TRACE_LEVEL  vosDebugLevel;
+@@ -7200,7 +7203,6 @@ void pmcLog(tpAniSirGlobal pMac, tANI_U32 loglevel, const char *pString, ...)
+ 
+ void smsLog(tpAniSirGlobal pMac, tANI_U32 loglevel, const char *pString,...)
+ {
+-#ifdef WLAN_DEBUG
+     // Verify against current log level
+     if ( loglevel > pMac->utils.gLogDbgLevel[LOG_INDEX_FOR_MODULE( SIR_SMS_MODULE_ID )] )
+         return;
+@@ -7214,8 +7216,8 @@ void smsLog(tpAniSirGlobal pMac, tANI_U32 loglevel, const char *pString,...)
+ 
+         va_end( marker );              /* Reset variable arguments.      */
+     }
+-#endif
+ }
++#endif
+ 
+ /* ---------------------------------------------------------------------------
+     \fn sme_GetWcnssWlanCompiledVersion
+diff --git a/CORE/VOSS/inc/vos_trace.h b/CORE/VOSS/inc/vos_trace.h
+index 538f58d..a0d1069 100644
+--- a/CORE/VOSS/inc/vos_trace.h
++++ b/CORE/VOSS/inc/vos_trace.h
+@@ -113,6 +113,7 @@ typedef enum
+ 
+ #else
+ #define MTRACE(p) {  }
++#define CASE_RETURN_STRING( str ) { }
+ 
+ #endif
+ 

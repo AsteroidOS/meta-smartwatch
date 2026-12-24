@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 21:20:06 +0100
+Subject: [PATCH 09/11] csr: Use PMF with capable APs when the supplicant makes
+ it optional
+
+A supplicant that wants PMF when the AP supports it sets MFPC in its
+RSN IE without requiring PMF, so MFPEnabled stays false and only
+MFPCapable is set. csrIsPMFCapabilitiesInRSNMatch() then drops every
+PMF capable AP ("we don't need PMF connection eventhough both parties
+are capable") and the connect fails with status 1. wpa_supplicant does
+this with ieee80211w=1, which ConnMan sets, so WPA2/WPA3 transition
+networks could not be joined at all.
+
+Accept such APs and use PMF for the join and reassociation when both
+the supplicant's RSN IE and the AP advertise MFPC, which is what the
+two RSN IEs negotiate. APs without PMF still match and are joined
+without it.
+
+Upstream-Status: Inappropriate [CodeLinaro no longer updates prima]
+---
+ CORE/SME/src/csr/csrApiRoam.c | 29 +++++++++++++++++++++++++++--
+ CORE/SME/src/csr/csrUtil.c    | 11 ++++-------
+ 2 files changed, 31 insertions(+), 9 deletions(-)
+
+diff --git a/CORE/SME/src/csr/csrApiRoam.c b/CORE/SME/src/csr/csrApiRoam.c
+index 55c3de9..f459053 100644
+--- a/CORE/SME/src/csr/csrApiRoam.c
++++ b/CORE/SME/src/csr/csrApiRoam.c
+@@ -13825,6 +13825,31 @@ static void csrPrepareJoinReassocReqBuffer( tpAniSirGlobal pMac,
+   *  with the component "tSirBssDescription". And since the size of actual 'tSirBssDescription' varies, the receiving side (which is the routine
+   *  limJoinReqSerDes() of limSerDesUtils.cc) should keep in mind not to access the components DIRECTLY after tSirRSNie.
+   */
++#ifdef WLAN_FEATURE_11W
++/**
++ * csr_use_pmf() - Whether to use PMF for a join or reassociation
++ * @profile: roam profile of the connection
++ * @ies: parsed IEs of the AP to join
++ *
++ * MFPEnabled is only set when the supplicant requires PMF. A supplicant that
++ * wants PMF when the AP supports it sets MFPC in its RSN IE (MFPCapable)
++ * without requiring it. Use PMF then if the AP is capable of it too, as
++ * both RSN IEs negotiate it; otherwise the AP expects protected frames that
++ * the firmware never sends.
++ *
++ * Return: true to use PMF
++ */
++static tANI_BOOLEAN csr_use_pmf(tCsrRoamProfile *profile,
++                                tDot11fBeaconIEs *ies)
++{
++    if (profile->MFPEnabled)
++        return eANI_BOOLEAN_TRUE;
++
++    return profile->MFPCapable && ies && ies->RSN.present &&
++           ((ies->RSN.RSN_Cap[0] >> 7) & 0x1);
++}
++#endif
++
+ eHalStatus csrSendJoinReqMsg( tpAniSirGlobal pMac, tANI_U32 sessionId, tSirBssDescription *pBssDescription, 
+                               tCsrRoamProfile *pProfile, tDot11fBeaconIEs *pIes, tANI_U16 messageType )
+ {
+@@ -14223,7 +14248,7 @@ eHalStatus csrSendJoinReqMsg( tpAniSirGlobal pMac, tANI_U32 sessionId, tSirBssDe
+         pBuf += sizeof(tANI_U32);
+ #ifdef WLAN_FEATURE_11W
+         //MgmtEncryption
+-        if (pProfile->MFPEnabled)
++        if (csr_use_pmf(pProfile, pIes))
+         {
+             dwTmp = pal_cpu_to_be32(eSIR_ED_AES_128_CMAC);
+         }
+@@ -14951,7 +14976,7 @@ eHalStatus csr_fill_reassoc_req(tpAniSirGlobal mac, tANI_U32 session_id,
+         buf += sizeof(tANI_U32);
+ #ifdef WLAN_FEATURE_11W
+         /* MgmtEncryption */
+-        if (profile->MFPEnabled)
++        if (csr_use_pmf(profile, ies))
+         {
+             dw_tmp = pal_cpu_to_be32(eSIR_ED_AES_128_CMAC);
+         }
+diff --git a/CORE/SME/src/csr/csrUtil.c b/CORE/SME/src/csr/csrUtil.c
+index b603994..2699571 100644
+--- a/CORE/SME/src/csr/csrUtil.c
++++ b/CORE/SME/src/csr/csrUtil.c
+@@ -4083,13 +4083,10 @@ csrIsPMFCapabilitiesInRSNMatch( tHalHandle hHal,
+            "AP needs PMF connection and we are not capable of pmf connection");
+            return VOS_FALSE;
+        }
+-       else if (!(*pFilterMFPEnabled) && *pFilterMFPCapable &&
+-                (apProfileMFPCapable == 1))
+-       {
+-           VOS_TRACE(VOS_MODULE_ID_SME, VOS_TRACE_LEVEL_INFO,
+-           "we don't need PMF connection eventhough both parties are capable");
+-           return VOS_FALSE;
+-       }
++       /*
++        * PMF capable but not required by the supplicant, with a PMF capable
++        * AP: the AP matches, the join uses PMF (see csr_use_pmf()).
++        */
+     }
+     return VOS_TRUE;
+ }

@@ -1,0 +1,12 @@
+[Unit]
+Description=Put the WLAN in its screen-off mode with the display
+After=mce.service hoki-wlan.service
+Wants=mce.service
+
+[Service]
+ExecStart=/usr/libexec/hoki-wlan-display
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

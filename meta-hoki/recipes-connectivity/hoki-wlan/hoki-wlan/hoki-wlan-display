@@ -1,0 +1,23 @@
+#!/bin/sh
+# prima filters broadcast and multicast frames and answers ARP in firmware
+# only in its screen-off mode, which Android sets with SETSUSPENDMODE.
+# Without it every multicast frame on the network wakes the watch.
+
+state=
+
+{
+    until dbus-send --system --print-reply --dest=com.nokia.mce /com/nokia/mce/request \
+        com.nokia.mce.request.get_display_status 2>/dev/null; do
+        sleep 2
+    done
+    exec dbus-monitor --system \
+        "type='signal',interface='com.nokia.mce.signal',member='display_status_ind'"
+} | while read -r line; do
+    case "$line" in
+        *'string "off"'*) new=1 ;;
+        *'string "on"'* | *'string "dimmed"'*) new=0 ;;
+        *) continue ;;
+    esac
+    [ "$new" = "$state" ] && continue
+    /usr/libexec/hoki-wlan-suspend-mode wlan0 "$new" 2>/dev/null && state=$new
+done

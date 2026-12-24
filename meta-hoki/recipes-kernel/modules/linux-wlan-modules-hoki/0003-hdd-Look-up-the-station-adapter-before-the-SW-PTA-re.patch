@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 02:30:10 +0100
+Subject: [PATCH 03/11] hdd: Look up the station adapter before the SW PTA
+ request
+
+hdd_process_bt_sco_profile() passed adapter->sessionId to
+sme_sw_pta_req() while adapter was still uninitialized; it was only
+assigned further down, for the SCO case. The driver replays the
+Bluetooth profile through wcnss_update_bt_profile() once wlan0 is up
+and again after SSR, and Bluetooth writes it through the wcnss
+bt_profile sysfs file, so with Bluetooth on this oopsed in
+hdd_process_bt_sco_profile+0x34.
+
+Look the adapter up and check it before the request, and reuse it for
+the SCO handling below.
+
+Upstream-Status: Inappropriate [CodeLinaro no longer updates prima]
+---
+ CORE/HDD/src/wlan_hdd_main.c | 14 +++++++-------
+ 1 file changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/CORE/HDD/src/wlan_hdd_main.c b/CORE/HDD/src/wlan_hdd_main.c
+index 37c76c2..560373b 100644
+--- a/CORE/HDD/src/wlan_hdd_main.c
++++ b/CORE/HDD/src/wlan_hdd_main.c
+@@ -3962,6 +3962,13 @@ int hdd_process_bt_sco_profile(hdd_context_t *hdd_ctx,
+ 		return -EINVAL;
+ 	}
+ 
++	adapter = hdd_get_adapter(hdd_ctx, WLAN_HDD_INFRA_STATION);
++	if (!adapter) {
++		hddLog(VOS_TRACE_LEVEL_ERROR,
++		       "%s: No station adapter for the bt profile", __func__);
++		return -EINVAL;
++	}
++
+ 	INIT_COMPLETION(hdd_ctx->sw_pta_comp);
+ 
+ 	hal_status = sme_sw_pta_req(hdd_ctx->hHal, hdd_sw_pta_resp_callback,
+@@ -3999,13 +4006,6 @@ int hdd_process_bt_sco_profile(hdd_context_t *hdd_ctx,
+ 		return 0;
+ 	}
+ 
+-	adapter = hdd_get_adapter(hdd_ctx, WLAN_HDD_INFRA_STATION);
+-	if (!adapter) {
+-		hddLog(VOS_TRACE_LEVEL_ERROR,
+-		       "%s: No station adapter to enable bt sco", __func__);
+-		return -EINVAL;
+-	}
+-
+ 	hdd_sta_ctx = WLAN_HDD_GET_STATION_CTX_PTR(adapter);
+ 	if (!hdd_sta_ctx) {
+ 		hddLog(VOS_TRACE_LEVEL_ERROR,

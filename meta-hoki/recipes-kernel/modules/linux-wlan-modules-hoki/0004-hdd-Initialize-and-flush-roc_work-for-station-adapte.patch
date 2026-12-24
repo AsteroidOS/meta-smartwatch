@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Fri, 11 Dec 2026 02:30:10 +0100
+Subject: [PATCH 04/11] hdd: Initialize and flush roc_work for station adapters
+ too
+
+roc_work is only initialized for P2P client and P2P device adapters in
+this branch of hdd_open_adapter(), but wlan_hdd_p2p.c schedules it on
+whichever adapter receives a remain-on-channel request while the
+station is connected. On wlan0 that queued a work item that was never
+set up, and hdd_stop_adapter() only flushed it for adapters other than
+station and IBSS, so it could also run after the adapter was stopped.
+
+Initialize it for every adapter created here and flush it for every
+adapter that is stopped.
+
+Upstream-Status: Inappropriate [CodeLinaro no longer updates prima]
+---
+ CORE/HDD/src/wlan_hdd_main.c | 15 ++++++---------
+ 1 file changed, 6 insertions(+), 9 deletions(-)
+
+diff --git a/CORE/HDD/src/wlan_hdd_main.c b/CORE/HDD/src/wlan_hdd_main.c
+index 560373b..9884c31 100644
+--- a/CORE/HDD/src/wlan_hdd_main.c
++++ b/CORE/HDD/src/wlan_hdd_main.c
+@@ -10233,14 +10233,11 @@ hdd_adapter_t* hdd_open_adapter( hdd_context_t *pHddCtx, tANI_U8 session_type,
+          //netif_tx_disable(pWlanDev);
+          netif_carrier_off(pAdapter->dev);
+ 
+-         if (WLAN_HDD_P2P_CLIENT == session_type ||
+-                 WLAN_HDD_P2P_DEVICE == session_type)
+-         {
+-             /* Initialize the work queue to defer the
+-              * back to back RoC request */
+-             vos_init_delayed_work(&pAdapter->roc_work,
+-                     hdd_p2p_roc_work_queue);
+-         }
++         /* Initialize the work queue to defer the back to back RoC
++          * request. A station adapter can receive RoC requests too, and
++          * the adapter stop path flushes this work for every type. */
++         vos_init_delayed_work(&pAdapter->roc_work,
++                 hdd_p2p_roc_work_queue);
+ 
+          break;
+       }
+@@ -10963,8 +10960,8 @@ VOS_STATUS hdd_stop_adapter( hdd_context_t *pHddCtx, hdd_adapter_t *pAdapter,
+                   break;
+                }
+             }
+-          vos_flush_delayed_work(&pAdapter->roc_work);
+        }
++       vos_flush_delayed_work(&pAdapter->roc_work);
+ #ifdef WLAN_NS_OFFLOAD
+          vos_flush_work(&pAdapter->ipv6NotifierWorkQueue);
+ #endif
