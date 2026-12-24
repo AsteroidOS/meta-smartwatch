@@ -25,6 +25,9 @@ SW5100_SPLASH_WIDTH ??= ""
 SW5100_SPLASH_HEIGHT ??= ""
 SW5100_VKB_DEPMOD ?= "0"
 SW5100_VKB_STRICT_SYMBOLS ?= "1"
+# Device tree nodes (full paths) to disable in the base DTB, for hardware a
+# device does not have.
+SW5100_DTB_DISABLE_NODES ??= ""
 
 # DEPENDS:
 #  - virtual/kernel: provides Image + Module.symvers + kernel-built .ko's
@@ -163,6 +166,11 @@ do_compile() {
         "${FDTPUT}" -t u $T "$S_NODE" stride $STRIDE
         "${FDTPUT}" -t s $T "$S_NODE" format "${SW5100_SPLASH_FORMAT}"
         bbnote "cont-splash-fb node injected into $dtb"
+
+        for node in ${SW5100_DTB_DISABLE_NODES}; do
+            "${FDTPUT}" -t s $T "$node" status disabled
+            bbnote "$node disabled in $dtb"
+        done
         cat $T >> ${WORKDIR}/dtb-ramoops.dtb
     done
 
