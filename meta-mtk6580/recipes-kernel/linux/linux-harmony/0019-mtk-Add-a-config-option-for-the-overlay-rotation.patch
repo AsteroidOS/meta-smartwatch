@@ -1,0 +1,24 @@
+From: Darrel Griet <dgriet@gmail.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0100
+Subject: [PATCH] mtk: Add a config option for the overlay rotation
+
+The mt6580 overlay driver can turn the picture by 180 degrees, but its
+option is missing from Kconfig and can not be enabled.
+
+Upstream-Status: Inappropriate [android vendor kernel]
+---
+--- a/drivers/misc/mediatek/Kconfig.drivers
++++ b/drivers/misc/mediatek/Kconfig.drivers
+@@ -163,6 +163,12 @@
+ 	help
+ 	   To set the angle between dimension of UI layout and touchpanel scan
+ 	   direction
++
++config MTK_LCM_PHYSICAL_ROTATION_HW
++	bool "MTK_LCM_PHYSICAL_ROTATION_HW"
++	help
++	  Let the overlay engine turn the picture by 180 degrees, for panels
++	  that are mounted upside down.
+ 
+ config LCM_HEIGHT
+ 	string "LCM_HEIGHT"

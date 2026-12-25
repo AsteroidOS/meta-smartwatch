@@ -33,7 +33,9 @@ SRC_URI = "git://github.com/OpenWatchProject/android_kernel_mediatek_mt6580;prot
     file://0016-make-Don-t-fail-on-pointer-int-return-issues.patch \
     file://0017-backports-Drop-the-trailing-slash-from-BACKPORT_DIR.patch \
     file://0018-backports-Anchor-the-include-paths-to-srctree.patch \
+    file://0019-mtk-Add-a-config-option-for-the-overlay-rotation.patch \
     "
+SRC_URI:append:harmony = " file://rotation.cfg"
 SRC_URI:append:inharmony = "file://inharmonyconfig"
 
 SRCREV = "b1ebbe66774b96f03fb440860d328a119b7f9a6b"
