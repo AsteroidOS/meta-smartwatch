@@ -1,0 +1,7 @@
+{
+  "device": "/dev/dri/card0",
+  "hwcursor": false,
+  "outputs": [
+    { "name": "DSI1", "mode": "preferred", "physicalWidth": 38, "physicalHeight": 38 }
+  ]
+}
