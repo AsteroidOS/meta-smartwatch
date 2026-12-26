@@ -1,0 +1,174 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Martin Monperrus <martin.monperrus@gnieh.org>
+Date: Sat, 26 Dec 2026 07:55:38 +0100
+Subject: [PATCH] soc: qcom: smd: release the RPM requests of a stopped modem
+
+The modem is reset with its active set of requests in force at the RPM
+(memory bandwidth, clocks, regulators), and nothing tells the RPM that it
+is gone. The RPM then never enters vmin, its lowest power mode, again
+until a reboot. On a Huawei Watch 2, one modem start and stop raised the
+suspended current from about 3 mA to 23-53 mA.
+
+Marking the modem's channel closed does not make the RPM drop them. Send
+an empty request for each resource over the modem's own channel instead,
+as the modem itself does for the resources it releases.
+
+The resources are those found in force on a Huawei Watch 2 (sawfish).
+
+Upstream-Status: Inappropriate [vendor kernel, SMD driver not in mainline]
+---
+ drivers/soc/qcom/smd.c | 134 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 134 insertions(+)
+
+diff --git a/drivers/soc/qcom/smd.c b/drivers/soc/qcom/smd.c
+index d4efd42..c0a77ac 100644
+--- a/drivers/soc/qcom/smd.c
++++ b/drivers/soc/qcom/smd.c
+@@ -2980,6 +2980,138 @@ static struct restart_notifier_block restart_notifiers[] = {
+ 	{SMD_DSPS, "slpi", .nb.notifier_call = restart_notifier_cb},
+ };
+ 
++/*
++ * What the modem firmware of the MSM8909 family asks of the RPM in its active
++ * set: bus bandwidth, clocks and regulators. Releasing a resource it does not
++ * hold is harmless, the modem does it itself when it boots.
++ */
++static const struct {
++	char type[4];
++	uint32_t id;
++} modem_rpm_resources[] = {
++	{"blat", 0x1},
++	{"bmas", 0x3}, {"bmas", 0x4d}, {"bmas", 0x55}, {"bmas", 0x5b},
++	{"bmas", 0x63}, {"bmas", 0x65},
++	{"bslv", 0x0}, {"bslv", 0x18}, {"bslv", 0x1c}, {"bslv", 0x69},
++	{"bslv", 0x72}, {"bslv", 0x78}, {"bslv", 0x84},
++	{"clk0", 0x0}, {"clk0", 0x1}, {"clk1", 0x0}, {"clk1", 0x1},
++	{"clk2", 0x0}, {"clka", 0x2}, {"clka", 0x4}, {"clka", 0x5},
++	{"ldoa", 0x1}, {"ldoa", 0x3}, {"ldoa", 0x4}, {"ldoa", 0xe},
++	{"ldoa", 0x12}, {"qpic", 0x0}, {"smpa", 0x1},
++};
++
++/* an SMD packet header, then an RPM request for the active set with no data */
++struct modem_rpm_release {
++	uint32_t smd_len;
++	uint32_t smd_reserved[4];
++	char service[4];
++	uint32_t len;
++	uint32_t msg_id;
++	uint32_t set;
++	char type[4];
++	uint32_t id;
++	uint32_t data_len;
++};
++
++/*
++ * Wait until the RPM has read our last request, and take its answers: nobody
++ * else does any more, and the RPM hangs once their buffer is full.
++ */
++static bool modem_rpm_drained(struct smd_half_channel_word_access __iomem *tx,
++			      struct smd_half_channel_word_access __iomem *rx)
++{
++	int i;
++
++	for (i = 0; i < 50; i++) {
++		__raw_writel(__raw_readl(&rx->head), &rx->tail);
++		if (__raw_readl(&tx->tail) == __raw_readl(&tx->head))
++			return true;
++		usleep_range(1000, 2000);
++	}
++	return false;
++}
++
++/**
++ * smd_release_modem_rpm() - withdraw the RPM requests of a stopped modem
++ *
++ * The modem is reset with its active set of requests in force, and the RPM
++ * keeps a master's requests until that master changes them: closing the
++ * channel does not drop them. Left there, they keep the RPM out of its lowest
++ * power mode (vmin) until the next reboot. Release them over the modem's own
++ * channel, which it no longer uses and reopens when it boots.
++ */
++static void smd_release_modem_rpm(void)
++{
++	struct smd_alloc_elm *tbl;
++	struct smd_shared_word_access __iomem *shared;
++	struct smd_half_channel_word_access __iomem *tx, *rx;
++	void __iomem *fifo;
++	unsigned tbl_size, size, head, n, i, j;
++
++	if (!of_machine_is_compatible("qcom,msm8909") &&
++	    !of_machine_is_compatible("qcom,apq8009"))
++		return;
++
++	tbl = smem_get_entry(ID_CH_ALLOC_TBL, &tbl_size, 0, SMEM_ANY_HOST_FLAG);
++	if (!tbl)
++		return;
++	for (n = 0; n < tbl_size / sizeof(*tbl); n++)
++		if (tbl[n].ref_count &&
++		    SMD_CHANNEL_TYPE(tbl[n].type) == SMD_MODEM_RPM)
++			break;
++	if (n == tbl_size / sizeof(*tbl))
++		return;
++
++	shared = (void __iomem *)smem_find(SMEM_SMD_BASE_ID + n,
++			sizeof(*shared), 0, SMEM_ANY_HOST_FLAG);
++	fifo = (void __iomem *)smem_get_entry(SMEM_SMD_FIFO_BASE_ID + n, &size,
++			0, SMEM_ANY_HOST_FLAG);
++	if (!shared || !fifo)
++		return;
++	size /= 2;
++	tx = &shared->ch0;
++	rx = &shared->ch1;
++
++	/* never opened in this boot, or not a buffer we understand */
++	if (__raw_readl(&tx->state) != SMD_SS_OPENED || !is_power_of_2(size) ||
++	    size <= sizeof(struct modem_rpm_release) ||
++	    __raw_readl(&tx->head) >= size)
++		return;
++
++	for (i = 0; i < ARRAY_SIZE(modem_rpm_resources); i++) {
++		struct modem_rpm_release msg = {
++			.smd_len = sizeof(msg) - offsetof(typeof(msg), service),
++			.service = "req",
++			.len = sizeof(msg) - offsetof(typeof(msg), msg_id),
++			.msg_id = i + 1,
++			.id = modem_rpm_resources[i].id,
++		};
++
++		memcpy(msg.type, modem_rpm_resources[i].type, sizeof(msg.type));
++		if (!modem_rpm_drained(tx, rx))
++			break;
++		head = __raw_readl(&tx->head);
++		for (j = 0; j < sizeof(msg); j += sizeof(uint32_t)) {
++			__raw_writel(*(uint32_t *)((void *)&msg + j),
++				     fifo + head);
++			head = (head + sizeof(uint32_t)) & (size - 1);
++		}
++		wmb(); /* the RPM must not see the new head before the data */
++		__raw_writel(head, &tx->head);
++		__raw_writel(1, &tx->fHEAD);
++		notify_rpm_smd(NULL);
++	}
++	if (!modem_rpm_drained(tx, rx))
++		pr_err("smd: the RPM stopped reading the modem's requests (%u of %zu released)\n",
++		       i, ARRAY_SIZE(modem_rpm_resources));
++	else
++		pr_info("smd: released the modem's %u RPM requests\n", i);
++
++	/* the last answer */
++	usleep_range(1000, 2000);
++	__raw_writel(__raw_readl(&rx->head), &rx->tail);
++}
++
+ static int restart_notifier_cb(struct notifier_block *this,
+ 				  unsigned long code,
+ 				  void *data)
+@@ -3005,6 +3137,8 @@ static int restart_notifier_cb(struct notifier_block *this,
+ 		remote_spin_release_all(notifier->processor);
+ 
+ 		smd_channel_reset(notifier->processor);
++		if (notifier->processor == SMD_MODEM)
++			smd_release_modem_rpm();
+ 	}
+ 
+ 	return NOTIFY_DONE;
