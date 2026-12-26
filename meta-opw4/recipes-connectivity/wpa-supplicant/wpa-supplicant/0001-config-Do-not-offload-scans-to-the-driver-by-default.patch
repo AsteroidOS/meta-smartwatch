@@ -1,0 +1,31 @@
+From b06718d9952e5eff2d0df1a6becf300117437f61 Mon Sep 17 00:00:00 2001
+From: Vicy-DE <maier_victor@web.de>
+Date: Sat, 26 Dec 2026 20:49:41 +0100
+Subject: [PATCH] config: Do not offload scans to the driver by default
+
+connman creates the interface over D-Bus without a configuration file, so
+the built-in defaults apply. After a scan that ends without a connection
+wpa_supplicant starts a scheduled scan in the driver that never ends.
+connman takes the "Scanning" property for a scan that is already running
+and never answers the next scan request: "connmanctl scan wifi" hangs.
+The scheduled scan also wakes the radio all the time.
+
+The stock system of the OnePlus Watch 4 sets disable_scan_offload=1 too.
+
+Upstream-Status: Inappropriate [configuration for one device]
+---
+ wpa_supplicant/config.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/wpa_supplicant/config.c b/wpa_supplicant/config.c
+index 24861c6..3a5d185 100644
+--- a/wpa_supplicant/config.c
++++ b/wpa_supplicant/config.c
+@@ -4682,6 +4682,7 @@ struct wpa_config * wpa_config_alloc_empty(const char *ctrl_interface,
+ 	config->rand_addr_lifetime = DEFAULT_RAND_ADDR_LIFETIME;
+ 	config->key_mgmt_offload = DEFAULT_KEY_MGMT_OFFLOAD;
+ 	config->cert_in_cb = DEFAULT_CERT_IN_CB;
++	config->disable_scan_offload = 1;
+ 	config->wpa_rsc_relaxation = DEFAULT_WPA_RSC_RELAXATION;
+ 	config->extended_key_id = DEFAULT_EXTENDED_KEY_ID;
+ 
