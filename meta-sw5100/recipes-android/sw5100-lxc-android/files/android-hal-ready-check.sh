@@ -34,6 +34,11 @@
 # boot-control HAL. On stock the container's init runs update_verifier on
 # zygote-start, which these containers never reach, and the bootloader drops
 # to fastboot once the slot has run out of tries.
+#
+# Then each SW5100_ANDROID_RESTART_UNREGISTERED entry, <init service>=<AIDL
+# instance>, gets its service restarted while the instance stays unregistered,
+# up to three times. Some vendor HALs hang for good when their first start
+# fails.
 . /etc/default/sw5100
 FLAG=/run/android-hal-ready
 # The cap is measured on uptime: the wall clock is stepped forward early in
@@ -113,12 +118,44 @@ mark_slot() {
     fi
 }
 
+# Whether the AIDL instance $2 is registered in the container of PID $1.
+aidl_registered() {
+    timeout 5 nsenter -t "$1" -m -p -- /system/bin/service check "$2" 2>/dev/null | grep -q ': found'
+}
+
+restart_unregistered() {
+    pid=$(lxc-info -n android -p 2>/dev/null | awk '{print $2}')
+    [ -n "$pid" ] || return 0
+    for entry in $SW5100_ANDROID_RESTART_UNREGISTERED; do
+        svc=${entry%%=*} name=${entry#*=} n=0
+        while :; do
+            i=0
+            while [ "$i" -lt 20 ] && ! aidl_registered "$pid" "$name"; do
+                sleep 1
+                i=$((i + 1))
+            done
+            if aidl_registered "$pid" "$name"; then
+                [ "$n" -eq 0 ] || echo "android-hal-ready: $name registered after $n restart(s) of $svc"
+                break
+            fi
+            if [ "$n" -ge 3 ]; then
+                echo "android-hal-ready: $name still not registered, giving up on $svc" >&2
+                break
+            fi
+            n=$((n + 1))
+            echo "android-hal-ready: $name not registered, restarting $svc"
+            nsenter -t "$pid" -m -p -- /system/bin/setprop ctl.restart "$svc"
+        done
+    done
+}
+
 while [ "$(uptime_s)" -lt "$DEADLINE" ]; do
     if hal_ready; then
         echo "android-hal-ready: registered: $SW5100_ANDROID_READY_HALS"
         : > "$FLAG"
         boot_completed
         mark_slot
+        restart_unregistered
         exit 0
     fi
     sleep 1
@@ -128,4 +165,5 @@ echo "android-hal-ready: deadline reached before HALs registered; releasing UI a
 : > "$FLAG"
 boot_completed
 mark_slot
+restart_unregistered
 exit 0

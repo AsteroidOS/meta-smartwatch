@@ -43,6 +43,9 @@ S = "${UNPACKDIR}"
 #                                  "hidl:<lshal name>", "proc:<argv0>" and
 #                                  "prop:<name>=<value>" entries
 #  SW5100_ANDROID_READY_TIMEOUT    the most it waits, in seconds
+#  SW5100_ANDROID_RESTART_UNREGISTERED  "<init service>=<AIDL instance>"
+#                                  entries: the service is restarted while the
+#                                  instance stays unregistered after boot
 #  SW5100_ANDROID_FLATTENED_APEX   auto, 1 or 0: the container image keeps
 #                                  flattened APEXes in /apex (see the start
 #                                  script)
@@ -52,6 +55,7 @@ SW5100_ANDROID_BIND_PARTITIONS ?= "vendor vendor_dlkm"
 SW5100_ANDROID_DATA_SIZE ?= "512M"
 SW5100_ANDROID_READY_HALS ?= "hidl:IComposer/default hidl:IBluetoothHci/default hidl:IDevicesFactory/default"
 SW5100_ANDROID_READY_TIMEOUT ?= "35"
+SW5100_ANDROID_RESTART_UNREGISTERED ?= ""
 SW5100_ANDROID_FLATTENED_APEX ?= "auto"
 SW5100_ANDROID_SELINUX_POLICY ?= "auto"
 
@@ -201,6 +205,7 @@ do_install() {
         SW5100_ANDROID_DATA_SIZE "${SW5100_ANDROID_DATA_SIZE}" \
         SW5100_ANDROID_READY_HALS "${SW5100_ANDROID_READY_HALS}" \
         SW5100_ANDROID_READY_TIMEOUT "${SW5100_ANDROID_READY_TIMEOUT}" \
+        SW5100_ANDROID_RESTART_UNREGISTERED "${SW5100_ANDROID_RESTART_UNREGISTERED}" \
         SW5100_ANDROID_FLATTENED_APEX "${SW5100_ANDROID_FLATTENED_APEX}" \
         SW5100_ANDROID_SELINUX_POLICY "${SW5100_ANDROID_SELINUX_POLICY}" \
         > ${D}${sysconfdir}/default/sw5100
