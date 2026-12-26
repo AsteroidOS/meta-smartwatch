@@ -12,6 +12,10 @@ SRC_URI = "git://android.googlesource.com/kernel/msm;branch=android-msm-sawshark
            file://defconfig \
            file://img_info \
            file://0001-scripts-dtc-Remove-redundant-YYLOC-global-declaratio.patch \
+           file://0018-checkpatch-fix-left-brace-warning.patch \
+           file://0019-checkpatch-fix-another-left-brace-warning.patch \
+           file://0020-checkpatch-silence-perl-5.26.0-unescaped-left-brace-.patch \
+           file://0021-checkpatch-fix-unescaped-left-brace.patch \
            file://0006-ARM-uaccess-remove-put_user-code-duplication.patch \
            file://0003-mdss-Import-video-driver-from-Marshmallow.patch \
            file://0004-Backport-mainline-4.1-Bluetooth-subsystem.patch \
