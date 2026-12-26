@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Geyslan G. Bem" <geyslan@gmail.com>
+Date: Tue, 15 Mar 2016 14:58:09 -0700
+Subject: [PATCH] checkpatch: fix another left brace warning
+
+This patch escapes a regex that uses left brace.
+
+Using checkpatch.pl with Perl 5.22.0 generates the warning: "Unescaped
+left brace in regex is deprecated, passed through in regex;"
+
+Comment from regcomp.c in Perl source: "Currently we don't warn when the
+lbrace is at the start of a construct.  This catches it in the middle of
+a literal string, or when it's the first thing after something like
+"\b"."
+
+This works as a complement to 4e5d56bd ("checkpatch: fix left brace
+warning").
+
+Signed-off-by: Geyslan G. Bem <geyslan@gmail.com>
+Signed-off-by: Joe Perches <joe@perches.com>
+Suggested-by: Peter Senna Tschudin <peter.senna@gmail.com>
+Cc: Eddie Kovsky <ewk@edkovsky.org>
+Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
+Signed-off-by: Linus Torvalds <torvalds@linux-foundation.org>
+Upstream-Status: Backport [https://git.kernel.org/linus/6b8c69e4384b0bcf1936c2137804840212daaf69]
+---
+ scripts/checkpatch.pl | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/scripts/checkpatch.pl b/scripts/checkpatch.pl
+index b24d099..894878d 100755
+--- a/scripts/checkpatch.pl
++++ b/scripts/checkpatch.pl
+@@ -3882,7 +3882,7 @@ sub process {
+ ## 		}
+ 
+ #need space before brace following if, while, etc
+-		if (($line =~ /\(.*\)\{/ && $line !~ /\($Type\){/) ||
++		if (($line =~ /\(.*\)\{/ && $line !~ /\($Type\)\{/) ||
+ 		    $line =~ /do\{/) {
+ 			if (ERROR("SPACING",
+ 				  "space required before the open brace '{'\n" . $herecurr) &&

@@ -24,6 +24,10 @@ SRC_URI = "git://android.googlesource.com/kernel/msm;branch=android-msm-sawshark
            file://00011-dts-sawshark-Remove-USB-gadget-function-list.patch \
            file://0011-ARM-8933-1-replace-Sun-Solaris-style-flag-on-section.patch \
            file://0012-dts-sawshark-drop-legacy-AFE-clock-version-so-audio-w.patch \
+           file://0014-checkpatch-fix-left-brace-warning.patch \
+           file://0015-checkpatch-fix-another-left-brace-warning.patch \
+           file://0016-checkpatch-silence-perl-5.26.0-unescaped-left-brace-.patch \
+           file://0017-checkpatch-fix-unescaped-left-brace.patch \
            "
 
 SRCREV = "66cf3d5be07a599af417695e4f22f304af667979"
