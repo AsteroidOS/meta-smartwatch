@@ -1,0 +1,35 @@
+From: moWerk <mo@mowerk.net>
+Date: Thu, 10 Dec 2026 00:00:00 +0000
+Subject: [PATCH] display: sde_connector: advertise the normal brightness range on sol
+
+sol's panel packs the normal brightness into the low 16 bits of the
+backlight level and the AOD brightness into the high 16 bits
+(qcom,mdss-brightness-max-level = 0xFF01FF), and the driver registered
+the packed value as max_brightness. mce scales a plain level against
+max_brightness, so most of it landed in the AOD field: "10%" wrote
+1671219, normal 32819, AOD 25. Register the low 16 bits as the maximum
+(511). A sysfs write above it is now refused by the backlight core.
+
+Upstream-Status: Inappropriate [AsteroidOS sol: userspace does not use the packed brightness]
+Signed-off-by: moWerk <mo@mowerk.net>
+---
+diff --git a/private/msm-google-modules/display/msm/sde/sde_connector.c b/private/msm-google-modules/display/msm/sde/sde_connector.c
+index 9d6d9b05..48fa1ffb 100644
+--- a/private/msm-google-modules/display/msm/sde/sde_connector.c
++++ b/private/msm-google-modules/display/msm/sde/sde_connector.c
+@@ -290,7 +290,14 @@ static int sde_backlight_setup(struct sde_connector *c_conn,
+ 	memset(&props, 0, sizeof(props));
+ 	props.type = BACKLIGHT_RAW;
+ 	props.power = FB_BLANK_UNBLANK;
+-	props.max_brightness = bl_config->brightness_max_level;
++	/*
++	 * A panel that packs the AOD level into the high 16 bits of its level
++	 * (see sde_backlight_device_update_status()) advertises the normal
++	 * range only: userspace scales a plain level against max_brightness,
++	 * and the packed maximum (0xFF01FF on sol) would put most of it into
++	 * the AOD field.
++	 */
++	props.max_brightness = bl_config->brightness_max_level & 0xFFFF;
+ 	props.brightness = bl_config->brightness_default_level;
+ 	snprintf(bl_node_name, BL_NODE_NAME_SIZE, "panel%u-backlight",
+ 							display_count);

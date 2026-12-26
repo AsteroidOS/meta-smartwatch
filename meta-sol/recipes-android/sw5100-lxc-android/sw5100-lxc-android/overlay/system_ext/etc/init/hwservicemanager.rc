@@ -1,0 +1,10 @@
+# hwservicemanager (in /system_ext since A14), without `critical`, so an abort
+# no longer makes init reboot the container after 4 restarts, and without
+# `disabled`, because nothing here starts it on demand. sol's TEE chain is HIDL
+# @1.0 (qseecom, qteeconnector, strongbox keymint): without hwservicemanager
+# keymint never registers and keystore2's restart storm stalls the container.
+service hwservicemanager /system/system_ext/bin/hwservicemanager
+    user system
+    group system readproc
+    onrestart setprop hwservicemanager.ready false
+    class core

@@ -1,0 +1,3 @@
+# The crown's driver (ots_pat9126) reports turns as REL_WHEEL. Give its input
+# node a fixed name for the launcher.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="pixart_pat9126", SYMLINK+="input/crown"
