@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Martin Monperrus <martin.monperrus@gnieh.org>
+Date: Sat, 26 Dec 2026 08:45:01 +0100
+Subject: [PATCH] ARM: msm8909: keep the kernel log across a reset
+
+pstore and ramoops are built in, but nothing gives ramoops any memory, so
+/sys/fs/pstore stays empty after a crash. Take 1 MB out of the kernel's
+memory and hand it to ramoops: the next boot then shows the console log of
+the one before, and the dump of an oops or a panic.
+
+The address was chosen on a Huawei Watch 2 (sawfish) by filling candidate
+regions with a pattern: this one was intact after a reboot and after panics
+with a warm and with a hard reset.
+---
+ arch/arm/mach-msm/board-8909.c | 52 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 52 insertions(+)
+
+diff --git a/arch/arm/mach-msm/board-8909.c b/arch/arm/mach-msm/board-8909.c
+index f74faad..63cb324 100644
+--- a/arch/arm/mach-msm/board-8909.c
++++ b/arch/arm/mach-msm/board-8909.c
+@@ -12,6 +12,10 @@
+  */
+ 
+ #include <linux/kernel.h>
++#include <linux/memblock.h>
++#include <linux/platform_device.h>
++#include <linux/pstore_ram.h>
++#include <linux/sizes.h>
+ #include <asm/mach/map.h>
+ #include <asm/mach/arch.h>
+ #include "board-dt.h"
+@@ -23,13 +27,61 @@ static const char *msm8909_dt_match[] __initconst = {
+ 	NULL
+ };
+ 
++#ifdef CONFIG_PSTORE_RAM
++/*
++ * Memory for the kernel log to survive a reset in: the next boot shows it in
++ * /sys/fs/pstore. The bootloader leaves this address alone; it overwrites the
++ * lower ones, at least 0x84000000, 0x86000000 and 0x8df00000.
++ */
++#define RAMOOPS_BASE	0xa7f00000
++#define RAMOOPS_SIZE	SZ_1M
++
++static struct ramoops_platform_data msm8909_ramoops_data = {
++	.mem_address	= RAMOOPS_BASE,
++	.mem_size	= RAMOOPS_SIZE,
++	.record_size	= SZ_64K,
++	.console_size	= SZ_256K,
++	.pmsg_size	= SZ_64K,
++	.dump_oops	= 1,
++};
++
++static struct platform_device msm8909_ramoops = {
++	.name	= "ramoops",
++	.id	= -1,
++	.dev	= {
++		.platform_data	= &msm8909_ramoops_data,
++	},
++};
++
++static bool msm8909_ramoops_reserved __initdata;
++
++static void __init msm8909_reserve(void)
++{
++	if (!memblock_is_region_memory(RAMOOPS_BASE, RAMOOPS_SIZE) ||
++	    memblock_is_region_reserved(RAMOOPS_BASE, RAMOOPS_SIZE))
++		return;
++	msm8909_ramoops_reserved = !memblock_remove(RAMOOPS_BASE, RAMOOPS_SIZE);
++}
++
++static void __init msm8909_ramoops_init(void)
++{
++	if (msm8909_ramoops_reserved)
++		platform_device_register(&msm8909_ramoops);
++}
++#else
++static void __init msm8909_reserve(void) { }
++static void __init msm8909_ramoops_init(void) { }
++#endif
++
+ static void __init msm8909_init(void)
+ {
+ 	board_dt_populate(NULL);
++	msm8909_ramoops_init();
+ }
+ 
+ DT_MACHINE_START(MSM8909_DT,
+ 	"Qualcomm Technologies, Inc. MSM 8909 (Flattened Device Tree)")
++	.reserve	= msm8909_reserve,
+ 	.init_machine	= msm8909_init,
+ 	.dt_compat	= msm8909_dt_match,
+ 	.smp	= &msm8909_smp_ops,
