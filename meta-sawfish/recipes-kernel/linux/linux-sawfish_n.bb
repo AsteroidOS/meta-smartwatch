@@ -25,6 +25,8 @@ SRC_URI = "git://android.googlesource.com/kernel/msm;branch=android-msm-sawshark
            file://0011-ARM-8933-1-replace-Sun-Solaris-style-flag-on-section.patch \
            file://0012-dts-sawshark-drop-legacy-AFE-clock-version-so-audio-w.patch \
            file://0013-soc-qcom-smd-release-the-RPM-requests-of-a-stopped-mo.patch \
+           file://0014-pstore-ram-Strip-ramoops-header-for-correct-decompre.patch \
+           file://0015-ARM-msm8909-keep-the-kernel-log-across-a-reset.patch \
            "
 
 SRCREV = "66cf3d5be07a599af417695e4f22f304af667979"
