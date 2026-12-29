@@ -2,10 +2,10 @@ inherit gettext
 
 SUMMARY = "Downloads the Moto 360 /system and /usr/include/android folders and installs them for libhybris"
 LICENSE = "CLOSED"
-SRC_URI = "https://dl.dropboxusercontent.com/s/xoaew2dktn4clol/hybris-m-omap3.tar.gz;name=hybris \
+SRC_URI = "https://github.com/AsteroidOS/android_manifest/releases/download/hybris-20261231/hybris-m-omap3.tar.gz;name=hybris;downloadfilename=hybris-m-omap3-20261231.tar.gz \
         https://dl.dropboxusercontent.com/s/8p1uo6t52glcel7/firmware-minnow.tar.gz;name=firmware"
-SRC_URI[hybris.md5sum] = "20b5aa706abe56f31d976ed7c5946f9b"
-SRC_URI[hybris.sha256sum] = "c9eecae73dcdf222e27d8b6d31f133e0842c6551dbacac38ab3f97d4476d0e81"
+SRC_URI[hybris.md5sum] = "27b38cd3377950d52227f130801213ac"
+SRC_URI[hybris.sha256sum] = "5d634a228d3487fbf6881ab5f87ce87b33a4497056ff9f0da224e6bdfe5029c4"
 SRC_URI[firmware.md5sum] = "c9807256b6a40673b3a62453d6196ff7"
 SRC_URI[firmware.sha256sum] = "87e35b6848f4af1a08a287b6ef193e610ee3a69f15aeb2668b85e101b1a523ee"
 PV = "marshmallow"
