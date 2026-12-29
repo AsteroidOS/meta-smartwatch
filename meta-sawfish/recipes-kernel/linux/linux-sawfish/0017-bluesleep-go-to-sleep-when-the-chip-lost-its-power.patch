@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Martin Monperrus (AI-assisted)" <martin.monperrus+ai@gnieh.org>
+Date: Tue, 29 Dec 2026 12:05:43 +0100
+Subject: [PATCH] bluesleep: go to sleep when the chip lost its power
+
+rfkill (also used by "connmanctl disable bluetooth") cuts the power of
+the chip while the HCI device stays registered. bluesleep then never
+goes to sleep, for two reasons:
+- the host wake line reads as asserted for good, so bluesleep wakes the
+  chip again every second;
+- the last HCI command stays in the UART, as the chip no longer raises
+  CTS, and bluesleep waits for the UART to be empty.
+It holds its wake lock and the UART clock, and the watch cannot suspend,
+even after Bluetooth is enabled again.
+
+From HCI_DEV_DOWN to HCI_DEV_UP, ignore both. The transmit timer then
+puts bluesleep to sleep as usual, at least one second after the last
+write. A resume must ignore the line too, or it would vote for the UART
+clock each time.
+---
+ drivers/bluetooth/bluesleep.c | 28 ++++++++++++++++++++++++----
+ 1 file changed, 24 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/bluetooth/bluesleep.c b/drivers/bluetooth/bluesleep.c
+index fd5624a..4bce9bc 100644
+--- a/drivers/bluetooth/bluesleep.c
++++ b/drivers/bluetooth/bluesleep.c
+@@ -121,6 +121,9 @@ DECLARE_DELAYED_WORK(sleep_workqueue, bluesleep_sleep_work);
+ #define BT_SUSPEND  0x10
+ 
+ static bool has_lpm_enabled = false;
++
++/* between HCI_DEV_DOWN and HCI_DEV_UP: the chip may have no power */
++static bool hci_down;
+ static struct bluesleep_info *bsi;
+ 
+ /* module usage */
+@@ -177,13 +180,23 @@ static void hsuart_power(int on)
+ 	}
+ }
+ 
++/**
++* @return true if the chip asks for the Host. Without power it cannot, but
++* its line then reads as asserted.
++*/
++static bool bluesleep_host_wake(void)
++{
++	return !hci_down &&
++		gpio_get_value(bsi->host_wake) == bsi->irq_polarity;
++}
++
+ /**
+ * @return 1 if the Host can go to sleep, 0 otherwise.
+ */
+ int bluesleep_can_sleep(void)
+ {
+ 	/* check if WAKE_BT_GPIO and BT_WAKE_GPIO are both deasserted */
+-	return ((gpio_get_value(bsi->host_wake) != bsi->irq_polarity) &&
++	return (!bluesleep_host_wake() &&
+ 		(test_bit(BT_EXT_WAKE, &flags)) && (bsi->uport != NULL));
+ }
+ 
+@@ -236,7 +249,8 @@ static void bluesleep_sleep_work(struct work_struct *work)
+ 			return;
+ 		}
+ 
+-		if (msm_hs_tx_empty(bsi->uport)) {
++		/* a chip without power never takes the last bytes */
++		if (hci_down || msm_hs_tx_empty(bsi->uport)) {
+ 			if (debug_mask & DEBUG_SUSPEND)
+ 				pr_info("going to sleep...\n");
+ 
+@@ -474,6 +488,7 @@ void bluesleep_hci_event(unsigned long event)
+ {
+ 	switch (event) {
+ 	case HCI_DEV_REG:
++		hci_down = false;
+ 		has_lpm_enabled = true;
+ 		bsi->uport = msm_hs_get_uart_port(BT_PORT_ID);
+ 		/* if bluetooth started, start bluesleep*/
+@@ -486,6 +501,12 @@ void bluesleep_hci_event(unsigned long event)
+ 		bsi->uport = NULL;
+ 		/* if bluetooth stopped, stop bluesleep also */
+ 		break;
++	case HCI_DEV_UP:
++		hci_down = false;
++		break;
++	case HCI_DEV_DOWN:
++		hci_down = true;
++		break;
+ 	case HCI_DEV_WRITE:
+ 		bluesleep_outgoing_data();
+ 		break;
+@@ -703,8 +724,7 @@ static int bluesleep_resume(struct platform_device *pdev)
+ 	if (test_bit(BT_SUSPEND, &flags)) {
+ 		if (debug_mask & DEBUG_SUSPEND)
+ 			pr_info("bluesleep resuming...\n");
+-		if ((bsi->uport != NULL) &&
+-		    (gpio_get_value(bsi->host_wake) == bsi->irq_polarity)) {
++		if ((bsi->uport != NULL) && bluesleep_host_wake()) {
+ 			if (debug_mask & DEBUG_SUSPEND)
+ 				pr_info("bluesleep resume from BT event...\n");
+ 			msm_hs_request_clock_on(bsi->uport);

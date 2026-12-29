@@ -27,6 +27,8 @@ SRC_URI = "git://android.googlesource.com/kernel/msm;branch=android-msm-sawshark
            file://0013-soc-qcom-smd-release-the-RPM-requests-of-a-stopped-mo.patch \
            file://0014-pstore-ram-Strip-ramoops-header-for-correct-decompre.patch \
            file://0015-ARM-msm8909-keep-the-kernel-log-across-a-reset.patch \
+           file://0016-bluesleep-leave-the-UART-clock-off-when-the-HCI-devi.patch \
+           file://0017-bluesleep-go-to-sleep-when-the-chip-lost-its-power.patch \
            "
 
 SRCREV = "66cf3d5be07a599af417695e4f22f304af667979"
