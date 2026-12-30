@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Martin Monperrus (AI-assisted)" <martin.monperrus+ai@gnieh.org>
+Date: Tue, 29 Dec 2026 12:05:42 +0100
+Subject: [PATCH] bluesleep: leave the UART clock off when the HCI device
+ goes away
+
+When brcm_patchram_plus exits, the tty is closed first: msm_hs_shutdown()
+drops every clock vote. The HCI device is unregistered after that, and if
+the chip was asleep, bluesleep_stop() then turns the UART clock on. Nothing
+turns it off again: the next msm_hs_startup() resets the count of client
+votes, but not the vote itself. The wakeup source of the UART stays active
+and the watch cannot suspend until a reboot.
+
+Do not turn the clock on when the HCI device is unregistered. Writing 0 to
+/proc/bluetooth/sleep/lpm still does, as the UART stays in use there.
+---
+ drivers/bluetooth/bluesleep.c | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/bluetooth/bluesleep.c b/drivers/bluetooth/bluesleep.c
+index b4ce58c..fd5624a 100644
+--- a/drivers/bluetooth/bluesleep.c
++++ b/drivers/bluetooth/bluesleep.c
+@@ -130,7 +130,7 @@ static atomic_t open_count = ATOMIC_INIT(1);
+ * Local function prototypes
+ */
+ static int bluesleep_start(void);
+-static void bluesleep_stop(void);
++static void bluesleep_stop(bool uart_open);
+ 
+ /*
+ * Global variables
+@@ -422,8 +422,10 @@ fail:
+ 
+ /**
+ * Stops the Sleep-Mode Protocol on the Host.
++* @param uart_open Whether the UART stays in use without the protocol, and
++* so needs its clock back.
+ */
+-static void bluesleep_stop(void)
++static void bluesleep_stop(bool uart_open)
+ {
+ 	unsigned long irq_flags;
+ 
+@@ -447,7 +449,8 @@ static void bluesleep_stop(void)
+ 	if (test_bit(BT_ASLEEP, &flags)) {
+ 		clear_bit(BT_ASLEEP, &flags);
+ 		spin_unlock_irqrestore(&rw_lock, irq_flags);
+-		hsuart_power(1);
++		if (uart_open)
++			hsuart_power(1);
+ 	} else {
+ 		spin_unlock_irqrestore(&rw_lock, irq_flags);
+ 	}
+@@ -477,7 +480,8 @@ void bluesleep_hci_event(unsigned long event)
+ 		bluesleep_start();
+ 		break;
+ 	case HCI_DEV_UNREG:
+-		bluesleep_stop();
++		/* the tty is closed: nobody would turn the clock off again */
++		bluesleep_stop(false);
+ 		has_lpm_enabled = false;
+ 		bsi->uport = NULL;
+ 		/* if bluetooth stopped, stop bluesleep also */
+@@ -521,7 +525,7 @@ static int bluesleep_write_proc_lpm(struct file *file,
+ 
+ 	if (b == '0') {
+ 		/* HCI_DEV_UNREG */
+-		bluesleep_stop();
++		bluesleep_stop(true);
+ 		has_lpm_enabled = false;
+ 		bsi->uport = NULL;
+ 	} else {
