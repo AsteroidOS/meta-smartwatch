@@ -1,8 +1,8 @@
 SUMMARY = "Downloads the harmony /system and /usr/include/android folders and installs them for libhybris"
 LICENSE = "CLOSED"
-SRC_URI = "https://dl.dropboxusercontent.com/s/eslcib5qxz9cmtx/system-harmony.tar.xz"
-SRC_URI[md5sum] = "87ecad94692889032b659ef88627913b"
-SRC_URI[sha256sum] = "095c338c3d0df37c445c7c2a900687e802520e2482063ea59814a42441e5a8bd"
+SRC_URI = "https://dl.dropboxusercontent.com/scl/fi/85kp1t5brbfgcr29b2ylw/system-harmony.tar.xz?rlkey=m7tn2uijk4vwi57cmy06235y9&dl=1;downloadfilename=system-harmony.tar.xz"
+SRC_URI[md5sum] = "4d27572bbfd5dcb8a6a2ea733ab7a101"
+SRC_URI[sha256sum] = "d0a0d247e360acb88f2e3cff6b21b8ba1ad5d04433a5fe2b26a8f82fa753bb83"
 PV = "lollipop"
 
 PACKAGE_ARCH = "${MACHINE_ARCH}"
