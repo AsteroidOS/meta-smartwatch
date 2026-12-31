@@ -11,6 +11,8 @@ the one before, and the dump of an oops or a panic.
 The address was chosen on a Huawei Watch 2 (sawfish) by filling candidate
 regions with a pattern: this one was intact after a reboot and after panics
 with a warm and with a hard reset.
+
+Upstream-Status: Inappropriate [vendor kernel, board specific]
 ---
  arch/arm/mach-msm/board-8909.c | 52 ++++++++++++++++++++++++++++++++++
  1 file changed, 52 insertions(+)
