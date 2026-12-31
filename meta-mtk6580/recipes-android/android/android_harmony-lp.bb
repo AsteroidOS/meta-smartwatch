@@ -19,6 +19,9 @@ do_install() {
     install -d ${D}/system/
     cp -r system/* ${D}/system/
 
+    install -d ${D}${libexecdir}/
+    cp -r usr/libexec/* ${D}${libexecdir}/
+
     install -d ${D}${includedir}/android
     cp -r include/* ${D}${includedir}/android/
 
@@ -38,6 +41,6 @@ do_package_qa() {
 }
 
 PACKAGES =+ "android-system android-headers"
-FILES:android-system = "/system /vendor /etc/firmware"
+FILES:android-system = "/system /vendor ${libexecdir} /etc/firmware"
 FILES:android-headers = "${libdir}/pkgconfig ${includedir}/android"
 EXCLUDE_FROM_SHLIBS = "1"
