@@ -1,6 +1,13 @@
 # Vendor kernel modules recipe body for SW5100 (monaco) watches. The device
 # recipe requires this file and sets COMPATIBLE_MACHINE, the module repos and
-# SRCREVs, EXT_MODULES, KREL and its own patches.
+# SRCREVs, EXT_MODULES, KREL and its own patches. Device hooks:
+#  vendor_module_args <dir>  prints the make arguments for one EXT_MODULES
+#                            dir, or nothing to use modroot()'s. The output
+#                            is evaluated by the shell, so values can be
+#                            quoted to hold spaces.
+#  vendor_modules_extra      builds extra modules after the EXT_MODULES loop.
+#  SW5100_MODULES_KCFLAGS    -I paths added to KCFLAGS for every module.
+#  SW5100_MODULES_MAKE_ARGS  make variables added for every module.
 LICENSE = "GPL-2.0-only"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/GPL-2.0-only;md5=801f80980d171dd6425610833a22dbe6"
 
@@ -62,8 +69,10 @@ KMOD_MAKE = "make -C ${KDIR} O=${KOUT} ARCH=arm64 LLVM=1 LLVM_IAS=1 \
   LD='${LLVM_BIN}/ld.lld' AR='${LLVM_BIN}/llvm-ar' \
   NM='${LLVM_BIN}/llvm-nm' OBJCOPY='${LLVM_BIN}/llvm-objcopy' \
   KERNEL_SRC=${KDIR} OUT_DIR=${KDIR} \
-  KCFLAGS='-Wno-error -Wno-error=implicit-int -Wno-error=int-conversion -Wno-error=incompatible-function-pointer-types -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=strict-prototypes -I${KDIR}/drivers/clk/qcom -I${KDIR}/drivers/devfreq -I${KDIR}/include/linux -I${KDIR}/drivers/iommu -I${S}/private/msm-google-modules/wlan/qca-wifi-host-cmn/utils/sys -DCONFIG_NANOHUB -DCONFIG_NANOHUB_SPI -DCONFIG_NANOHUB_BL_NXP -DCONFIG_NANOHUB_DISPLAY' \
-  KBUILD_MODPOST_WARN=1 CONFIG_ARCH_MONACO=y WLAN_PROFILE=wear \
+  KCFLAGS='-Wno-error -Wno-error=implicit-int -Wno-error=int-conversion -Wno-error=incompatible-function-pointer-types -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=strict-prototypes -I${KDIR}/drivers/clk/qcom -I${KDIR}/drivers/devfreq -I${KDIR}/include/linux -I${KDIR}/drivers/iommu ${SW5100_MODULES_KCFLAGS} -DCONFIG_NANOHUB -DCONFIG_NANOHUB_SPI -DCONFIG_NANOHUB_BL_NXP -DCONFIG_NANOHUB_DISPLAY' \
+  KBUILD_MODPOST_WARN=1 CONFIG_ARCH_MONACO=y ${SW5100_MODULES_MAKE_ARGS}"
+SW5100_MODULES_KCFLAGS ?= "-I${S}/private/msm-google-modules/wlan/qca-wifi-host-cmn/utils/sys"
+SW5100_MODULES_MAKE_ARGS ?= "WLAN_PROFILE=wear \
   CONFIG_CNSS_QCA6750=m CONFIG_QCA_CLD_WLAN=m CONFIG_TOUCHSCREEN_NT38350=m"
 # KERNEL_SRC / OUT_DIR: google-modules/bms/Makefile and
 # msm-google/drivers/power/supply/qcom/Makefile are "wrapper" Makefiles (not
@@ -83,6 +92,15 @@ STRIP:class-target = "${LLVM_BIN}/llvm-strip"
 INHIBIT_SYSROOT_STRIP = "1"
 
 do_configure[noexec] = "1"
+
+# Device hooks, empty by default (see the top of this file).
+vendor_module_args() {
+    :
+}
+
+vendor_modules_extra() {
+    :
+}
 
 # Each Qualcomm module Kbuild expects a <NAME>_ROOT make var pointing at its
 # *repo* root (Kbuild does e.g. include $(SYNC_FENCE_ROOT)/config/...); the
@@ -242,6 +260,12 @@ do_compile() {
     # (ARG_MAX scales with it) — the standard qcacld out-of-tree build fix.
     ulimit -s unlimited 2>/dev/null || ulimit -s 131072 2>/dev/null || true
 
+    # Without the kernel's Module.symvers modpost resolves no CRC, and with
+    # KBUILD_MODPOST_WARN=1 every module ships an empty __versions; the KMI
+    # gate in the boot images then fails with a misleading CRC. A
+    # sstate-restored kernel can leave it absent.
+    [ -s "${KOUT}/Module.symvers" ] || bbfatal "${KOUT}/Module.symvers is missing: re-run virtual/kernel:do_shared_workdir before building the modules"
+
     # meta-oe linux.inc shares an in-tree-built kernel-source but doesn't
     # populate STAGING_KERNEL_BUILDDIR like kernel.bbclass; external module
     # builds then trip "scripts/genksyms/genksyms: not found" because the
@@ -277,7 +301,10 @@ do_compile() {
     for m in ${EXT_MODULES}; do
         rel="${m#private/msm-google-modules/}"
         bbnote "Building vendor module: $rel"
-        if [ "$m" = "private/msm-google-modules/wlan/qcacld-3.0" ]; then
+        args=$(vendor_module_args "$rel")
+        if [ -n "$args" ]; then
+            eval "${KMOD_MAKE} M=${S}/$m $args KBUILD_EXTRA_SYMBOLS=\"\$extra\" modules"
+        elif [ "$m" = "private/msm-google-modules/wlan/qcacld-3.0" ]; then
             ${KMOD_MAKE} M=${S}/$m $(modroot "$rel") \
                 KBUILD_EXTRA_SYMBOLS="$extra" \
                 KCFLAGS="-Wno-error -Wno-implicit-function-declaration -Wno-error=implicit-int -Wno-error=int-conversion -Wno-error=incompatible-function-pointer-types -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=strict-prototypes -DCFG80211_SINGLE_NETDEV_MULTI_LINK_SUPPORT $WINC" modules
@@ -288,6 +315,8 @@ do_compile() {
         sym="${S}/$m/Module.symvers"
         [ -f "$sym" ] && extra="$extra $sym"
     done
+
+    vendor_modules_extra
 }
 
 # Collect every built techpack .ko flat under the kernel-release dir. Use

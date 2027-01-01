@@ -15,6 +15,7 @@
 # .ko was accidentally also listed.
 
 import argparse
+import tempfile
 import os
 import re
 import shutil
@@ -124,6 +125,42 @@ def strip_debug(ko_path, strip_bin):
         pass
 
 
+def run_depmod(args, md, names):
+    """Write modules.dep, modules.alias and modules.softdep for the shipped
+    modules with depmod, in the flat /lib/modules/X.ko form the initramfs
+    reads. depmod exits 0 on unknown symbols and only warns on stderr, so
+    the warnings are checked here."""
+    PFX = "/lib/modules/"
+    with tempfile.TemporaryDirectory() as tmp:
+        kdir = Path(tmp) / "lib" / "modules" / args.kernel_release
+        kdir.mkdir(parents=True)
+        for n in names:
+            shutil.copy(md / f"{n}.ko", kdir / f"{n}.ko")
+        r = subprocess.run(
+            [args.depmod, "-e", "-F", args.system_map, "-b", tmp,
+             args.kernel_release],
+            capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit(f"ABORT: depmod failed ({r.returncode}):\n{r.stderr}")
+        unknown = [l for l in r.stderr.splitlines() if "needs unknown symbol" in l]
+        for l in unknown:
+            print(f"  depmod: {l}")
+        if unknown and args.strict_symbols:
+            sys.exit(f"ABORT: {len(unknown)} unresolved symbol(s) in the vkb module set")
+
+        lines = []
+        for line in (kdir / "modules.dep").read_text().splitlines():
+            key, _, rest = line.partition(":")
+            parts = [PFX + Path(p).name for p in rest.split()]
+            lines.append(PFX + Path(key).name + ":" +
+                         ("" if not parts else " " + " ".join(parts)) + "\n")
+        (md / "modules.dep").write_text("".join(lines))
+        print(f"== modules.dep: {len(lines)} entries from depmod")
+        for name in ("modules.alias", "modules.softdep"):
+            shutil.copy(kdir / name, md / name)
+            print(f"== {name} from depmod")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--manifest", required=True)
@@ -133,12 +170,24 @@ def main():
                     help="the vendor modules' /lib/modules/<v>/vendor")
     ap.add_argument("--symvers", required=True,
                     help="Kernel Module.symvers (for module_layout CRC)")
-    ap.add_argument("--static-dir", required=True,
+    ap.add_argument("--static-dir",
                     help="Stock metadata: modules.alias, modules.softdep, modules.load.charger")
+    ap.add_argument("--depmod",
+                    help="depmod binary: generate modules.dep, modules.alias and "
+                         "modules.softdep from the shipped modules instead of "
+                         "--static-dir")
+    ap.add_argument("--system-map", help="the kernel's System.map (with --depmod)")
+    ap.add_argument("--kernel-release", help="the kernel release (with --depmod)")
+    ap.add_argument("--strict-symbols", action="store_true",
+                    help="with --depmod, fail on a module that needs an unknown symbol")
     ap.add_argument("--out", required=True,
                     help="Output ramdisk staging dir (will be wiped)")
     ap.add_argument("--strip", default="/usr/bin/strip")
     args = ap.parse_args()
+    if bool(args.depmod) == bool(args.static_dir):
+        sys.exit("ABORT: give exactly one of --depmod and --static-dir")
+    if args.depmod and not (args.system_map and args.kernel_release):
+        sys.exit("ABORT: --depmod needs --system-map and --kernel-release")
 
     out = Path(args.out)
     if out.exists():
@@ -200,6 +249,15 @@ def main():
     (md / "modules.load").write_text("".join(load_lines))
     (md / "modules.load.recovery").write_text("".join(load_lines))
     print(f"== modules.load + modules.load.recovery: {len(load_lines)} entries")
+
+    if args.depmod:
+        if deps:
+            sys.exit("ABORT: @dep lines are not used with --depmod; express "
+                     "ordering as list order in the initramfs modules.load")
+        run_depmod(args, md, [n for (n, _, _) in modules_in_order])
+        total = sum(f.stat().st_size for f in md.glob("*.ko"))
+        print(f"== ramdisk content: {len(modules_in_order)} .ko ({total} bytes)")
+        return
 
     # modules.dep -- start from the stock vkbrd modules.dep (with FULL
     # symbol-dep info for the 96 foundational modules), then apply @dep

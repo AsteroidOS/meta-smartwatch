@@ -47,3 +47,12 @@ IMAGE_INSTALL += "lxc sw5100-lxc-android"
 
 # Keeps eMMC partition probing off the boot path.
 IMAGE_INSTALL += "sw5100-partitions"
+
+# Android partitions (sw5100-dm-super, fstab from base-files):
+#  SW5100_ANDROID_PARTITIONS  logical partitions mounted under /android; empty
+#                             leaves the mounts to the device
+#  SW5100_SLOT_PARTITIONS     GPT partitions mapped whole under a slot-free
+#                             UUID; modem is mounted at
+#                             /android/vendor/firmware_mnt
+SW5100_ANDROID_PARTITIONS ?= ""
+SW5100_SLOT_PARTITIONS ?= "modem"

@@ -7,6 +7,9 @@ Requires=lxc-android.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/libexec/android-hal-ready-check
+# A container restart (sol's sensors guard does one) must not leave the old
+# flag behind: HAL clients restarting then would wait for nothing.
+ExecStopPost=/bin/rm -f /run/android-hal-ready
 
 [Install]
 WantedBy=multi-user.target

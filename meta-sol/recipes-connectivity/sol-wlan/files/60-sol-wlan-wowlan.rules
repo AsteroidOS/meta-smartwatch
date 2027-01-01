@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="ieee80211", RUN+="/usr/sbin/iw phy $name wowlan enable disconnect"

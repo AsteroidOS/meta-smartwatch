@@ -5,6 +5,11 @@
 # size (SW5100_SPLASH_WIDTH, SW5100_SPLASH_HEIGHT) and the kernel artifact
 # paths (SW5100_KERNEL_PKGDIR, SW5100_KERNEL_IMAGE, SW5100_KERNEL_SYMVERS,
 # KMODVER).
+#
+# modules.dep, modules.alias and modules.softdep come from the device's
+# static/ files, or with SW5100_VKB_DEPMOD = "1" from depmod over the shipped
+# modules (needs SW5100_KERNEL_SYSMAP; SW5100_VKB_STRICT_SYMBOLS = "1" fails
+# the build on an unresolved symbol).
 
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
@@ -18,6 +23,11 @@ SW5100_VKB_MODULES ??= ""
 SW5100_VKB_BASE_DTBS ??= ""
 SW5100_SPLASH_WIDTH ??= ""
 SW5100_SPLASH_HEIGHT ??= ""
+SW5100_VKB_DEPMOD ?= "0"
+SW5100_VKB_STRICT_SYMBOLS ?= "1"
+# Device tree nodes (full paths) to disable in the base DTB, for hardware a
+# device does not have.
+SW5100_DTB_DISABLE_NODES ??= ""
 
 # DEPENDS:
 #  - virtual/kernel: provides Image + Module.symvers + kernel-built .ko's
@@ -35,6 +45,7 @@ DEPENDS = "\
     dtc-native \
     lz4-native \
     clang-native \
+    ${@oe.utils.conditional('SW5100_VKB_DEPMOD', '1', 'kmod-native', '', d)} \
 "
 do_compile[depends] += "\
     virtual/kernel:do_compile \
@@ -87,12 +98,23 @@ do_compile() {
         bbfatal "Module.symvers not at ${SW5100_KERNEL_SYMVERS}"
     fi
     rm -rf ${WORKDIR}/vkb_ramdisk
+    if [ "${SW5100_VKB_DEPMOD}" = "1" ]; then
+        if [ ! -f "${SW5100_KERNEL_SYSMAP}" ]; then
+            bbfatal "System.map not at ${SW5100_KERNEL_SYSMAP}"
+        fi
+        MODINFO="--depmod ${STAGING_DIR_NATIVE}${base_sbindir_native}/depmod --system-map ${SW5100_KERNEL_SYSMAP} --kernel-release ${KMODVER}"
+        if [ "${SW5100_VKB_STRICT_SYMBOLS}" = "1" ]; then
+            MODINFO="$MODINFO --strict-symbols"
+        fi
+    else
+        MODINFO="--static-dir ${S}/static"
+    fi
     python3 ${S}/sw5100-vkb-assemble.py \
         --manifest      ${S}/${SW5100_VKB_MODULES} \
         --kernel-pkgdir "${SW5100_KERNEL_PKGDIR}" \
         --techpack-dir  ${RECIPE_SYSROOT}${nonarch_base_libdir}/modules/${KMODVER}/vendor \
         --symvers       "${SW5100_KERNEL_SYMVERS}" \
-        --static-dir    ${S}/static \
+        $MODINFO \
         --out           ${WORKDIR}/vkb_ramdisk
 
     # ─── Step 2.5: strip debug info from aarch64 kernel modules ───
@@ -144,6 +166,11 @@ do_compile() {
         "${FDTPUT}" -t u $T "$S_NODE" stride $STRIDE
         "${FDTPUT}" -t s $T "$S_NODE" format "${SW5100_SPLASH_FORMAT}"
         bbnote "cont-splash-fb node injected into $dtb"
+
+        for node in ${SW5100_DTB_DISABLE_NODES}; do
+            "${FDTPUT}" -t s $T "$node" status disabled
+            bbnote "$node disabled in $dtb"
+        done
         cat $T >> ${WORKDIR}/dtb-ramoops.dtb
     done
 
