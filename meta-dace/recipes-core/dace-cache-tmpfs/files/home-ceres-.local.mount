@@ -1,0 +1,18 @@
+[Unit]
+Description=ceres home (local) in RAM
+DefaultDependencies=no
+# Same rationale as home-ceres-.cache.mount: keep the writes Qt and the apps do
+# under ~/.local off the rootfs, which is the partition that can run out of
+# space.
+Before=systemd-user-sessions.service
+After=local-fs.target
+RequiresMountsFor=/home/ceres
+
+[Mount]
+What=tmpfs
+Where=/home/ceres/.local
+Type=tmpfs
+Options=mode=0777,size=48M,nosuid,nodev
+
+[Install]
+WantedBy=local-fs.target

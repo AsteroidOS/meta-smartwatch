@@ -1,0 +1,9 @@
+# The CDSP and CVP remoteproc boot writes in init.qti.kernel.rc's early-boot
+# action. The Compute-DSP (camera ML / NN / FastRPC compute offload) and CVP
+# (Computer Vision Processor: camera EIS / motion / detection) only serve a
+# camera + CV/ML use case -- this watch has no camera and nothing offloads to
+# them. Worse, each `init.qti.write.sh .../boot 1` blocks ~63s waiting for a
+# remoteproc powerup/firmware that never completes, then fails. The ADSP boot
+# (audio + the sensor pipeline) on the adjacent line stays.
+vendor/etc/init/hw/init.qti.kernel.rc|boot_cdsp/boot
+vendor/etc/init/hw/init.qti.kernel.rc|cvp/cvp/boot

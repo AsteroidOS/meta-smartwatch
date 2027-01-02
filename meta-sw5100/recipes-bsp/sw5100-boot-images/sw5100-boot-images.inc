@@ -19,6 +19,31 @@ SW5100_VKB_BASE_DTBS ??= ""
 SW5100_SPLASH_WIDTH ??= ""
 SW5100_SPLASH_HEIGHT ??= ""
 
+# ─── Optional per-machine hooks. Defaults reproduce the original behaviour
+#     (ramoops + cont-splash-fb injected into the base DTB, lz4 ramdisks, no
+#     overlay, no bootconfig, empty vendor cmdline); a machine recipe can
+#     override any of them without forking the whole recipe body. ───
+# dtbo applied with fdtoverlay to every base DTB (variant/panel overlay).
+SW5100_VKB_OVERLAY      ??= ""
+# Inject the ramoops@61F00000 / /cont-splash-fb nodes. Machines whose stock
+# base DTB already carries them (or carries them at another address) set 0.
+SW5100_VKB_INJECT_NODES  ??= "1"
+SW5100_VKB_INJECT_SPLASH ??= "1"
+# Explicit size of the splash region (empty = width*height*4 rounded to 4 KiB).
+SW5100_SPLASH_FRAME ??= ""
+# Optional bootconfig file passed as --vendor_bootconfig.
+SW5100_VKB_BOOTCONFIG   ??= ""
+# Optional --vendor_cmdline.
+SW5100_VENDOR_CMDLINE   ??= ""
+# Optional shell function names called as <fn> <dtb> for extra fdtput fixups:
+# SW5100_VKB_DTB_EDIT runs before the overlay, SW5100_VKB_DTB_EDIT_POST after
+# it (nodes the overlay adds can only be edited post-overlay).
+SW5100_VKB_DTB_EDIT      ??= ""
+SW5100_VKB_DTB_EDIT_POST ??= ""
+# Ramdisk compressors: lz4 (default) or gzip.
+SW5100_VKB_RD_COMPRESS  ??= "lz4"
+SW5100_INIT_RD_COMPRESS ??= "lz4"
+
 # DEPENDS:
 #  - virtual/kernel: provides Image + Module.symvers + kernel-built .ko's
 #                    (we read them out of the kernel's workdir).
@@ -119,53 +144,88 @@ do_compile() {
     #     Geometry is the panel native res, 32bpp xRGB, stride = width*4;
     #     the region is one frame rounded up to 4 KiB. ───
     STRIDE=$(expr ${SW5100_SPLASH_WIDTH} \* 4)
-    FRAME=$(printf '0x%x' $(expr \( $STRIDE \* ${SW5100_SPLASH_HEIGHT} + 4095 \) / 4096 \* 4096))
-    # Each base DTB gets both nodes; more than one are concatenated in order.
+    FRAME=${SW5100_SPLASH_FRAME}
+    [ -n "$FRAME" ] || FRAME=$(printf '0x%x' $(expr \( $STRIDE \* ${SW5100_SPLASH_HEIGHT} + 4095 \) / 4096 \* 4096))
+    # Each base DTB gets the (optional) overlay and edit hook, then the
+    # (optional) node injection; more than one are concatenated in order.
     : > ${WORKDIR}/dtb-ramoops.dtb
+    FDTOVERLAY=${STAGING_BINDIR_NATIVE}/fdtoverlay
     for dtb in ${SW5100_VKB_BASE_DTBS}; do
         T=${WORKDIR}/dtb-edit.dtb
         cp ${S}/$dtb $T
-        N=/reserved-memory/ramoops@61F00000
-        "${FDTPUT}" -c $T "$N"
-        "${FDTPUT}" -t s $T "$N" compatible ramoops
-        "${FDTPUT}"      $T "$N" no-map
-        "${FDTPUT}" -t x $T "$N" reg 0 ${RAMOOPS_BASE} 0 ${RAMOOPS_SIZE}
-        "${FDTPUT}" -t x $T "$N" record-size ${RAMOOPS_RECORD}
-        "${FDTPUT}" -t x $T "$N" console-size ${RAMOOPS_CONSOLE}
-        "${FDTPUT}" -t x $T "$N" pmsg-size ${RAMOOPS_PMSG}
-        bbnote "ramoops node injected into $dtb"
-
-        S_NODE=/cont-splash-fb
-        "${FDTPUT}" -c $T "$S_NODE"
-        "${FDTPUT}" -t s $T "$S_NODE" compatible "qcom,cont-splash-fb"
-        "${FDTPUT}" -t x $T "$S_NODE" reg 0 ${SW5100_SPLASH_BASE} 0 $FRAME
-        "${FDTPUT}" -t u $T "$S_NODE" width ${SW5100_SPLASH_WIDTH}
-        "${FDTPUT}" -t u $T "$S_NODE" height ${SW5100_SPLASH_HEIGHT}
-        "${FDTPUT}" -t u $T "$S_NODE" stride $STRIDE
-        "${FDTPUT}" -t s $T "$S_NODE" format "${SW5100_SPLASH_FORMAT}"
-        bbnote "cont-splash-fb node injected into $dtb"
+        # Edit hook first, then the variant overlay: this is the order the
+        # dace recipe has always used (fdtput fixups -> fdtoverlay -> node
+        # injection), and the overlay may rely on the fixed-up nodes.
+        if [ -n "${SW5100_VKB_DTB_EDIT}" ]; then
+            ${SW5100_VKB_DTB_EDIT} $T
+        fi
+        if [ -n "${SW5100_VKB_OVERLAY}" ]; then
+            [ -f ${S}/${SW5100_VKB_OVERLAY} ] || bbfatal "overlay ${SW5100_VKB_OVERLAY} not in SRC_URI"
+            ${FDTOVERLAY} -i $T -o ${T}.ovl ${S}/${SW5100_VKB_OVERLAY}
+            mv ${T}.ovl $T
+            bbnote "$dtb: overlay ${SW5100_VKB_OVERLAY} applied"
+        fi
+        if [ -n "${SW5100_VKB_DTB_EDIT_POST}" ]; then
+            ${SW5100_VKB_DTB_EDIT_POST} $T
+        fi
+        if [ "${SW5100_VKB_INJECT_NODES}" = "1" ]; then
+            N=/reserved-memory/ramoops@61F00000
+            "${FDTPUT}" -c $T "$N"
+            "${FDTPUT}" -t s $T "$N" compatible ramoops
+            "${FDTPUT}"      $T "$N" no-map
+            "${FDTPUT}" -t x $T "$N" reg 0 ${RAMOOPS_BASE} 0 ${RAMOOPS_SIZE}
+            "${FDTPUT}" -t x $T "$N" record-size ${RAMOOPS_RECORD}
+            "${FDTPUT}" -t x $T "$N" console-size ${RAMOOPS_CONSOLE}
+            "${FDTPUT}" -t x $T "$N" pmsg-size ${RAMOOPS_PMSG}
+            bbnote "ramoops node injected into $dtb"
+        fi
+        if [ "${SW5100_VKB_INJECT_SPLASH}" = "1" ]; then
+            S_NODE=/cont-splash-fb
+            "${FDTPUT}" -c $T "$S_NODE"
+            "${FDTPUT}" -t s $T "$S_NODE" compatible "qcom,cont-splash-fb"
+            "${FDTPUT}" -t x $T "$S_NODE" reg 0 ${SW5100_SPLASH_BASE} 0 $FRAME
+            "${FDTPUT}" -t u $T "$S_NODE" width ${SW5100_SPLASH_WIDTH}
+            "${FDTPUT}" -t u $T "$S_NODE" height ${SW5100_SPLASH_HEIGHT}
+            "${FDTPUT}" -t u $T "$S_NODE" stride $STRIDE
+            "${FDTPUT}" -t s $T "$S_NODE" format "${SW5100_SPLASH_FORMAT}"
+            bbnote "cont-splash-fb node injected into $dtb"
+        fi
         cat $T >> ${WORKDIR}/dtb-ramoops.dtb
     done
 
     # ─── Step 4: cpio + lz4 the vkb ramdisk ───
     ( cd ${WORKDIR}/vkb_ramdisk && find . | sort | \
         cpio -o -H newc --owner root:root 2>/dev/null ) > ${WORKDIR}/vkb_rd.cpio
-    lz4 -l -9 -f ${WORKDIR}/vkb_rd.cpio ${WORKDIR}/vkb_rd.lz4
+    case "${SW5100_VKB_RD_COMPRESS}" in
+        gzip) gzip -9 -c ${WORKDIR}/vkb_rd.cpio > ${WORKDIR}/vkb_rd.gz
+              VKB_RD=${WORKDIR}/vkb_rd.gz ;;
+        lz4)  lz4 -l -9 -f ${WORKDIR}/vkb_rd.cpio ${WORKDIR}/vkb_rd.lz4
+              VKB_RD=${WORKDIR}/vkb_rd.lz4 ;;
+        *)    bbfatal "SW5100_VKB_RD_COMPRESS=${SW5100_VKB_RD_COMPRESS} unsupported" ;;
+    esac
 
     MKBOOTIMG=${STAGING_BINDIR_NATIVE}/mkbootimg
+
+    # --vendor_bootconfig only when the machine declares one: bitbake has no
+    # ${VAR:+...} expansion, so the argument is assembled in shell.
+    VKB_BOOTCFG=""
+    if [ -n "${SW5100_VKB_BOOTCONFIG}" ]; then
+        VKB_BOOTCFG="--vendor_bootconfig ${S}/${SW5100_VKB_BOOTCONFIG}"
+    fi
 
     # ─── Step 5: mkbootimg vendor_kernel_boot.img (v4) ───
     "${MKBOOTIMG}" \
         --header_version 4 --pagesize ${MKBOOTIMG_PAGESIZE} \
         --vendor_boot ${WORKDIR}/vendor_kernel_boot.img \
-        --vendor_ramdisk ${WORKDIR}/vkb_rd.lz4 \
+        --vendor_ramdisk ${VKB_RD} \
         --dtb ${WORKDIR}/dtb-ramoops.dtb \
         --base ${MKBOOTIMG_BASE} \
         --kernel_offset ${MKBOOTIMG_KERNEL_OFFSET} \
         --ramdisk_offset ${MKBOOTIMG_RAMDISK_OFFSET} \
         --tags_offset ${MKBOOTIMG_TAGS_OFFSET} \
         --dtb_offset ${MKBOOTIMG_DTB_OFFSET} \
-        --vendor_cmdline ''
+        $VKB_BOOTCFG \
+        --vendor_cmdline '${SW5100_VENDOR_CMDLINE}'
 
     # ─── Step 6: mkbootimg boot.img (v4): our kernel + empty ramdisk ───
     if [ ! -f "${SW5100_KERNEL_IMAGE}" ]; then
@@ -188,11 +248,17 @@ do_compile() {
     if [ ! -f "$CPIO_GZ" ]; then
         bbfatal "initramfs-android-image cpio.gz not found in ${DEPLOY_DIR_IMAGE}"
     fi
-    gunzip -c "$CPIO_GZ" | lz4 -l -9 > ${WORKDIR}/init_boot_rd.lz4
+    case "${SW5100_INIT_RD_COMPRESS}" in
+        lz4)  gunzip -c "$CPIO_GZ" | lz4 -l -9 > ${WORKDIR}/init_boot_rd.lz4
+              INIT_RD=${WORKDIR}/init_boot_rd.lz4 ;;
+        gzip) gunzip -c "$CPIO_GZ" | gzip -9 > ${WORKDIR}/init_boot_rd.gz
+              INIT_RD=${WORKDIR}/init_boot_rd.gz ;;
+        *)    bbfatal "SW5100_INIT_RD_COMPRESS=${SW5100_INIT_RD_COMPRESS} unsupported" ;;
+    esac
     "${MKBOOTIMG}" \
         --header_version 4 \
         --kernel ${WORKDIR}/empty_kernel \
-        --ramdisk ${WORKDIR}/init_boot_rd.lz4 \
+        --ramdisk ${INIT_RD} \
         --cmdline '' \
         -o ${WORKDIR}/init_boot.img
 

@@ -1,0 +1,67 @@
+From: Cristodcgomez <cristo.c.mc@gmail.com>
+Subject: [PATCH] power_state: keep the stock userspace numbering (dace)
+
+dace builds power_state (drivers/soc/qcom/power_state.c, CONFIG_MSM_POWER_STATE)
+from source instead of shipping the Mobvoi prebuilt .ko. The driver is the same
+in both trees, but upstream eos inserted the CDSP commands in the middle of the
+uapi numbering:
+
+  stock (Mobvoi msm-5.15): LPM_ACTIVE 0, ENTER_DEEPSLEEP 1, ENTER_HIBERNATE 2,
+    MODEM_SUSPEND 3, ADSP_SUSPEND 4, MODEM_EXIT 5, ADSP_EXIT 6;
+    ps_event_type: EXIT_DEEP_SLEEP 1 .. ADSP_AFTER_POWERUP 6,
+    PREPARE_FOR_HIBERNATION 7.
+  upstream eos: CDSP_SUSPEND 5, MODEM_EXIT 6, ADSP_EXIT 7, CDSP_EXIT 8;
+    ps_event_type: CDSP_BEFORE_POWERDOWN 7, CDSP_AFTER_POWERUP 8,
+    PREPARE_FOR_HIBERNATION 9.
+
+The userspace peer is Mobvoi's powerstateservice ("pss") in the vendor image,
+which is the slate MCU's state peer: it issues MODEM_EXIT/ADSP_EXIT and expects
+PREPARE_FOR_HIBERNATION with the stock numbers. With the upstream offsets its
+MODEM_EXIT lands on CDSP_SUSPEND, the state machine never completes, the MCU is
+left without a peer and does not power the BT block.
+
+Restore the stock numbering for the two commands the pss uses and move the CDSP
+ones (and the hibernate/deep-sleep exits, which stock also lacks) after them.
+dace has no CDSP peer, so nothing is lost on this device; the driver keeps
+compiling and behaving identically otherwise.
+
+Upstream-Status: Inappropriate [dace: ABI used by the stock /vendor powerstateservice]
+Signed-off-by: Cristodcgomez <cristo.c.mc@gmail.com>
+---
+
+diff --git a/include/uapi/linux/power_state.h b/include/uapi/linux/power_state.h
+index eebd247eec7c..f6c12e9cf7b8 100644
+--- a/include/uapi/linux/power_state.h
++++ b/include/uapi/linux/power_state.h
+@@ -13,9 +13,16 @@
+ #define POWER_STATE_ENTER_HIBERNATE 2
+ #define POWER_STATE_MODEM_SUSPEND 3
+ #define POWER_STATE_ADSP_SUSPEND 4
+-#define POWER_STATE_CDSP_SUSPEND 5
+-#define POWER_STATE_MODEM_EXIT 6
+-#define POWER_STATE_ADSP_EXIT 7
++#define POWER_STATE_MODEM_EXIT 5
++#define POWER_STATE_ADSP_EXIT 6
++/*
++ * dace: the CDSP commands and the hibernate/deep-sleep exits are numbered
++ * after the stock set. The Mobvoi powerstateservice in the vendor image (the
++ * slate MCU's state peer) speaks the stock numbering, where MODEM_EXIT and
++ * ADSP_EXIT are 5 and 6; with the upstream offsets they land on
++ * CDSP_SUSPEND/MODEM_EXIT and its state machine never completes.
++ */
++#define POWER_STATE_CDSP_SUSPEND 7
+ #define POWER_STATE_CDSP_EXIT 8
+ #define POWER_STATE_EXIT_DEEPSLEEP_STATE 9
+ #define POWER_STATE_EXIT_HIBERNATE_STATE 10
+@@ -28,9 +35,10 @@ enum ps_event_type {
+ 	MDSP_AFTER_POWERUP,
+ 	ADSP_BEFORE_POWERDOWN,
+ 	ADSP_AFTER_POWERUP,
++	/* dace: PREPARE_FOR_HIBERNATION keeps the stock value (7); see above. */
++	PREPARE_FOR_HIBERNATION,
+ 	CDSP_BEFORE_POWERDOWN,
+ 	CDSP_AFTER_POWERUP,
+-	PREPARE_FOR_HIBERNATION,
+ };
+ 
+ enum subsys_transition {
