@@ -1,0 +1,53 @@
+#!/usr/bin/pulseaudio -nF
+#
+# This file is part of PulseAudio.
+#
+# PulseAudio is free software; you can redistribute it and/or modify it
+# under the terms of the GNU Lesser General Public License as published by
+# the Free Software Foundation; either version 2 of the License, or
+# (at your option) any later version.
+#
+# PulseAudio is distributed in the hope that it will be useful, but
+# WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+# General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public License
+# along with PulseAudio; if not, see <http://www.gnu.org/licenses/>.
+
+load-module module-native-protocol-unix
+
+### Restore device/default settings before creating any sinks or sources.
+load-module module-device-restore
+load-module module-default-device-restore
+
+load-module module-keepalive
+load-module module-dbus-protocol
+load-module module-meego-parameters cache=0 directory=/var/lib/nemo-pulseaudio-parameters use_voice=false
+load-module module-meego-mainvolume virtual_stream=true
+load-module module-stream-restore-nemo restore_device=no restore_volume=yes restore_muted=no route_table=/etc/pulse/x-maemo-route.table fallback_table=/etc/pulse/x-maemo-stream-restore.table use_voice=false
+load-module module-match table=/etc/pulse/x-maemo-match.table key=application.name
+
+### Firefish has no speaker and its packaged Android audio HAL is a stub.
+load-module module-alsa-source device=firefish_mic_hooks source_name=source.firefish rate=16000 channels=1 format=s16le mmap=false tsched=0 fragments=4 fragment_size=2048
+
+### Keep the normal Bluetooth policy and discovery path.
+.ifexists module-bluetooth-policy.so
+load-module module-bluetooth-policy
+.endif
+
+.ifexists module-bluetooth-discover.so
+load-module module-bluetooth-discover
+.endif
+
+.ifexists module-bluez5-discover.so
+load-module module-bluez5-discover
+.endif
+
+load-module module-switch-on-port-available
+load-module module-rescue-streams
+load-module module-always-sink
+
+### Keep the standard idle timeout, including for Bluetooth devices.
+load-module module-suspend-on-idle
+load-module module-position-event-sounds
